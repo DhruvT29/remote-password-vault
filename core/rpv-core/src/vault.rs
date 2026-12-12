@@ -1,7 +1,8 @@
-//! The vault: key file, encrypted SQLite records, entries, categories, versions and trash.
+//! The vault: key file, encrypted SQLite records, entries, categories, devices, versions and trash.
+//! Images, sync, linking and backups extend `Vault` in their own modules.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -9,16 +10,23 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{self, hex, unhex, KdfParams, Key};
-use crate::{Error, Result};
+use crate::files::Image;
+use crate::{net, Error, Result};
 
 pub const MIN_PASSWORD_CHARS: usize = 12;
 const KEEP_VERSIONS: usize = 5;
-const KEY_FILE: &str = "vault.key";
+/// How many earlier revisions each record remembers, so sync can tell "older" from "edited at the same time".
+const LINEAGE: usize = 10;
+pub(crate) const KEY_FILE: &str = "vault.key";
 const DB_FILE: &str = "vault.db";
 
-const ENTRY: i64 = 1;
-const CATEGORY: i64 = 2;
-const DEVICE: i64 = 3;
+pub(crate) const ENTRY: i64 = 1;
+pub(crate) const CATEGORY: i64 = 2;
+pub(crate) const DEVICE: i64 = 3;
+pub(crate) const IMAGE: i64 = 4;
+pub(crate) const IMAGE_CATEGORY: i64 = 5;
+pub(crate) const SETTINGS: i64 = 6;
+pub(crate) const KEYFILE: i64 = 7;
 
 /// A password entry. Wiped from memory when dropped.
 #[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -68,6 +76,7 @@ impl Entry {
     }
 }
 
+/// A password category (with colour) or an image category (colour unused).
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Category {
@@ -77,27 +86,45 @@ pub struct Category {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Device {
-    name: String,
+pub(crate) struct Device {
+    pub name: String,
+    /// X25519 public key that identifies the device during Wi-Fi sync.
+    #[serde(default)]
+    pub public_key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub this_device: bool,
 }
 
 #[derive(Serialize, Deserialize)]
-struct KeyFile {
-    format: u8,
-    vault_id: String,
-    kdf: KdfParams,
-    salt: String,
-    wrapped: String,
+pub(crate) struct KeyFile {
+    pub format: u8,
+    pub vault_id: String,
+    pub kdf: KdfParams,
+    pub salt: String,
+    pub wrapped: String,
+}
+
+/// The synced copy of the key file, so a master password change reaches every device.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct KeyFileRecord {
+    pub kdf: KdfParams,
+    pub salt: String,
+    pub wrapped: String,
 }
 
 /// An unlocked vault. Dropping it locks: the keys are wiped.
 pub struct Vault {
-    db: Connection,
-    vault_id: String,
-    device_id: String,
-    #[allow(dead_code)] // kept for later steps: master password change, sync and backup subkeys
-    vk: Key,
-    records_key: Key,
+    pub(crate) db: Connection,
+    pub(crate) dir: PathBuf,
+    pub(crate) vault_id: String,
+    pub(crate) device_id: String,
+    pub(crate) vk: Key,
+    pub(crate) records_key: Key,
 }
 
 impl Vault {
@@ -111,22 +138,10 @@ impl Vault {
 
     /// `create` with chosen Argon2 settings (tests use light ones).
     pub fn create_with(dir: &Path, password: &str, device_name: &str, kdf: KdfParams) -> Result<Vault> {
-        if Self::exists(dir) {
-            return Err(Error::Exists);
-        }
-        if password.chars().count() < MIN_PASSWORD_CHARS {
-            return Err(Error::Invalid(format!("the master password needs at least {MIN_PASSWORD_CHARS} characters")));
-        }
+        check_new_vault(dir)?;
+        check_master_password(password)?;
         let device_name = device_name.trim();
-        if device_name.is_empty() {
-            return Err(Error::Invalid("the device needs a name".into()));
-        }
-        fs::create_dir_all(dir)?;
-        let db_path = dir.join(DB_FILE);
-        for leftover in [DB_FILE, "vault.db-wal", "vault.db-shm"] {
-            // An earlier setup that never wrote its key file left an unopenable database behind.
-            let _ = fs::remove_file(dir.join(leftover));
-        }
+        check_name(device_name, "the device")?;
 
         let vault_id = hex(&crypto::random::<16>());
         let salt = crypto::random::<16>();
@@ -134,52 +149,119 @@ impl Vault {
         let kek = crypto::derive_kek(password, &salt, kdf)?;
         let wrapped = crypto::seal(&kek, &vk[..], wrap_aad(&vault_id).as_bytes());
 
-        let vault = Self::open_db(&db_path, vault_id.clone(), vk)?;
-        vault.put(&vault.device_id.clone(), DEVICE, None, Some(&Device { name: device_name.into() }))?;
+        let vault = Self::open_db(dir, vault_id.clone(), vk, None)?;
+        vault.set_meta("created", &now_secs().to_string())?;
+        let public_key = vault.new_device_key()?;
+        vault.put(&vault.device_id.clone(), DEVICE, Some(&Device { name: device_name.into(), public_key }))?;
 
         // Key file last: the vault only exists once everything it needs is on disk.
-        let kf = KeyFile { format: 1, vault_id: vault_id.clone(), kdf, salt: hex(&salt), wrapped: hex(&wrapped) };
+        let kf = KeyFile { format: 1, vault_id, kdf, salt: hex(&salt), wrapped: hex(&wrapped) };
         write_atomic(&dir.join(KEY_FILE), &serde_json::to_vec_pretty(&kf)?)?;
         Ok(vault)
     }
 
     /// A wrong password fails the key's integrity check and gives `Error::WrongPassword`.
     pub fn unlock(dir: &Path, password: &str) -> Result<Vault> {
-        let kf: KeyFile = serde_json::from_slice(&fs::read(dir.join(KEY_FILE))?)?;
-        if kf.format != 1 {
-            return Err(Error::Corrupt(format!("unknown key file format {}", kf.format)));
-        }
-        let kek = crypto::derive_kek(password, &unhex(&kf.salt)?, kf.kdf)?;
-        let raw = crypto::open(&kek, &unhex(&kf.wrapped)?, wrap_aad(&kf.vault_id).as_bytes()).map_err(|e| match e {
-            Error::Tampered => Error::WrongPassword,
-            e => e,
-        })?;
-        let vk: Key = Zeroizing::new(raw[..].try_into().map_err(|_| Error::Corrupt("vault key has the wrong length".into()))?);
-        Self::open_db(&dir.join(DB_FILE), kf.vault_id, vk)
+        let kf = read_key_file(&fs::read(dir.join(KEY_FILE))?)?;
+        let vk = unwrap_vault_key(&kf, password)?;
+        Self::open_db(dir, kf.vault_id, vk, None)
     }
 
-    fn open_db(path: &Path, vault_id: String, vk: Key) -> Result<Vault> {
-        let db = Connection::open(path)?;
+    /// Opens (creating if needed) the database. `device_id` is set on a fresh database (linking picks its own).
+    pub(crate) fn open_db(dir: &Path, vault_id: String, vk: Key, device_id: Option<String>) -> Result<Vault> {
+        fs::create_dir_all(dir)?;
+        let db = Connection::open(dir.join(DB_FILE))?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, kind INTEGER NOT NULL, rev TEXT NOT NULL,
-                 base_rev TEXT, deleted INTEGER NOT NULL DEFAULT 0, blob BLOB);
+                 base_rev TEXT, deleted INTEGER NOT NULL DEFAULT 0, blob BLOB, seq INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS chunks(file_id TEXT NOT NULL, idx INTEGER NOT NULL, blob BLOB NOT NULL,
+                 PRIMARY KEY(file_id, idx));
+             CREATE TABLE IF NOT EXISTS conflicts(id TEXT PRIMARY KEY, kind INTEGER NOT NULL, rev TEXT NOT NULL,
+                 base_rev TEXT, blob BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
         )?;
         let device_id = match db.query_row("SELECT v FROM meta WHERE k='device_id'", [], |r| r.get::<_, String>(0)).optional()? {
             Some(d) => d,
             None => {
-                let d = hex(&crypto::random::<16>());
+                let d = device_id.unwrap_or_else(|| hex(&crypto::random::<16>()));
                 db.execute("INSERT INTO meta(k, v) VALUES('device_id', ?1)", [&d])?;
                 d
             }
         };
         let records_key = crypto::subkey(&vk, vault_id.as_bytes(), "rpv records v1");
-        Ok(Vault { db, vault_id, device_id, vk, records_key })
+        Ok(Vault { db, dir: dir.to_path_buf(), vault_id, device_id, vk, records_key })
+    }
+
+    /// Changes the master password: the same vault key is re-wrapped, nothing else is re-encrypted.
+    /// Other devices get the new key file through sync and ask for the new password at their next unlock.
+    pub fn change_master_password(&self, current: &str, new: &str) -> Result<()> {
+        check_master_password(new)?;
+        let kf = read_key_file(&fs::read(self.dir.join(KEY_FILE))?)?;
+        unwrap_vault_key(&kf, current)?;
+        let salt = crypto::random::<16>();
+        let kek = crypto::derive_kek(new, &salt, kf.kdf)?;
+        let rec = KeyFileRecord { kdf: kf.kdf, salt: hex(&salt), wrapped: hex(&crypto::seal(&kek, &self.vk[..], wrap_aad(&self.vault_id).as_bytes())) };
+        self.write_key_file(&rec)?;
+        self.put("keyfile", KEYFILE, Some(&rec))
+    }
+
+    pub(crate) fn write_key_file(&self, rec: &KeyFileRecord) -> Result<()> {
+        let kf = KeyFile { format: 1, vault_id: self.vault_id.clone(), kdf: rec.kdf, salt: rec.salt.clone(), wrapped: rec.wrapped.clone() };
+        write_atomic(&self.dir.join(KEY_FILE), &serde_json::to_vec_pretty(&kf)?)
+    }
+
+    // ---- devices ----
+
+    /// Makes this device's X25519 key pair, stores the private half encrypted, returns the public half (hex).
+    pub(crate) fn new_device_key(&self) -> Result<String> {
+        let (private, public) = net::keypair()?;
+        self.store_device_key(&private)?;
+        Ok(hex(&public))
+    }
+
+    pub(crate) fn store_device_key(&self, private: &[u8]) -> Result<()> {
+        let sealed = crypto::seal(&self.subkey("rpv local v1"), private, self.device_key_aad().as_bytes());
+        self.set_meta("device_key", &hex(&sealed))
+    }
+
+    pub(crate) fn device_private_key(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let sealed = self.meta("device_key")?.ok_or_else(|| Error::Corrupt("this device has no key".into()))?;
+        crypto::open(&self.subkey("rpv local v1"), &unhex(&sealed)?, self.device_key_aad().as_bytes())
+    }
+
+    fn device_key_aad(&self) -> String {
+        format!("rpv/device-key/v1|{}|{}", self.vault_id, self.device_id)
+    }
+
+    pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
+        let mut v: Vec<DeviceInfo> = self
+            .all::<Device>(DEVICE)?
+            .into_iter()
+            .map(|(id, d)| DeviceInfo { this_device: id == self.device_id, id, name: d.name })
+            .collect();
+        v.sort_by_key(|d| d.name.to_lowercase());
+        Ok(v)
+    }
+
+    pub(crate) fn device_keys(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.all::<Device>(DEVICE)?.into_iter().map(|(id, d)| (id, d.public_key)).collect())
     }
 
     pub fn device_name(&self) -> Result<String> {
-        Ok(self.get::<Device>(&self.device_id, DEVICE)?.0.name)
+        Ok(self.get::<Device>(&self.device_id, DEVICE)?.name)
+    }
+
+    /// Renames this device; names are unique among your devices.
+    pub fn rename_device(&self, name: &str) -> Result<()> {
+        let name = name.trim();
+        check_name(name, "the device")?;
+        if self.devices()?.iter().any(|d| !d.this_device && d.name.eq_ignore_ascii_case(name)) {
+            return Err(Error::Invalid(format!("another device is already called '{name}'")));
+        }
+        let mut d = self.get::<Device>(&self.device_id, DEVICE)?;
+        d.name = name.into();
+        self.put(&self.device_id.clone(), DEVICE, Some(&d))
     }
 
     // ---- entries ----
@@ -194,12 +276,12 @@ impl Vault {
         e.trashed = None;
         e.history.clear();
         let id = hex(&crypto::random::<16>());
-        self.put(&id, ENTRY, None, Some(&e))?;
+        self.put(&id, ENTRY, Some(&e))?;
         Ok(id)
     }
 
     pub fn entry(&self, id: &str) -> Result<Entry> {
-        Ok(self.get(id, ENTRY)?.0)
+        self.get(id, ENTRY)
     }
 
     /// Every entry, trashed ones included, sorted by name.
@@ -213,7 +295,7 @@ impl Vault {
     /// becomes one of the last five versions. Trash state and history are managed here, not by the caller.
     pub fn update_entry(&self, id: &str, mut e: Entry) -> Result<()> {
         check_name(&e.name, "an entry")?;
-        let (old, rev) = self.get::<Entry>(id, ENTRY)?;
+        let old = self.get::<Entry>(id, ENTRY)?;
         (e.created, e.trashed, e.history) = (old.created, old.trashed, old.history.clone());
         if old.same_content(&e) {
             e.modified = old.modified;
@@ -222,38 +304,7 @@ impl Vault {
             e.history.truncate(KEEP_VERSIONS);
             e.modified = now_secs();
         }
-        self.put(id, ENTRY, Some(&rev), Some(&e))
-    }
-
-    pub fn trash(&self, id: &str) -> Result<()> {
-        self.set_trashed(id, Some(now_secs()))
-    }
-
-    pub fn restore(&self, id: &str) -> Result<()> {
-        self.set_trashed(id, None)
-    }
-
-    fn set_trashed(&self, id: &str, when: Option<i64>) -> Result<()> {
-        let (mut e, rev) = self.get::<Entry>(id, ENTRY)?;
-        e.trashed = when;
-        self.put(id, ENTRY, Some(&rev), Some(&e))
-    }
-
-    /// Deletes a trashed entry for good. Only a tombstone (id and revision) remains, so sync can't bring it back.
-    pub fn purge(&self, id: &str) -> Result<()> {
-        let (e, rev) = self.get::<Entry>(id, ENTRY)?;
-        if e.trashed.is_none() {
-            return Err(Error::Invalid("move it to the trash first".into()));
-        }
-        self.put::<()>(id, ENTRY, Some(&rev), None)
-    }
-
-    pub fn empty_trash(&self) -> Result<usize> {
-        let ids: Vec<String> = self.entries()?.into_iter().filter(|(_, e)| e.trashed.is_some()).map(|(id, _)| id).collect();
-        for id in &ids {
-            self.purge(id)?;
-        }
-        Ok(ids.len())
+        self.put(id, ENTRY, Some(&e))
     }
 
     /// Entries outside the trash whose name, username, website or notes contain `q`, ignoring case.
@@ -266,120 +317,295 @@ impl Vault {
             .collect())
     }
 
+    // ---- trash (entries and images) ----
+
+    pub fn trash(&self, id: &str) -> Result<()> {
+        self.set_trashed(id, Some(now_secs()))
+    }
+
+    pub fn restore(&self, id: &str) -> Result<()> {
+        self.set_trashed(id, None)
+    }
+
+    fn set_trashed(&self, id: &str, when: Option<i64>) -> Result<()> {
+        match self.kind_of(id)? {
+            ENTRY => {
+                let mut e = self.get::<Entry>(id, ENTRY)?;
+                e.trashed = when;
+                self.put(id, ENTRY, Some(&e))
+            }
+            IMAGE => {
+                let mut m = self.get::<Image>(id, IMAGE)?;
+                m.trashed = when;
+                self.put(id, IMAGE, Some(&m))
+            }
+            _ => Err(Error::Invalid("only entries and images go in the trash".into())),
+        }
+    }
+
+    /// Deletes a trashed entry or image for good. Only a tombstone (id and revision) remains, so sync can't bring it back.
+    pub fn purge(&self, id: &str) -> Result<()> {
+        let kind = self.kind_of(id)?;
+        let trashed = match kind {
+            ENTRY => self.get::<Entry>(id, ENTRY)?.trashed,
+            IMAGE => {
+                let m = self.get::<Image>(id, IMAGE)?;
+                if m.trashed.is_some() {
+                    self.db.execute("DELETE FROM chunks WHERE file_id=?1", [&m.file_id])?;
+                }
+                m.trashed
+            }
+            _ => return Err(Error::Invalid("only entries and images go in the trash".into())),
+        };
+        if trashed.is_none() {
+            return Err(Error::Invalid("move it to the trash first".into()));
+        }
+        self.put::<()>(id, kind, None)
+    }
+
+    /// Deletes every trashed entry and image for good. Returns how many.
+    pub fn empty_trash(&self) -> Result<usize> {
+        let mut ids: Vec<String> = self.entries()?.into_iter().filter(|(_, e)| e.trashed.is_some()).map(|(id, _)| id).collect();
+        ids.extend(self.images()?.into_iter().filter(|(_, m)| m.trashed.is_some()).map(|(id, _)| id));
+        for id in &ids {
+            self.purge(id)?;
+        }
+        Ok(ids.len())
+    }
+
     // ---- categories ----
 
     pub fn add_category(&self, name: &str, colour: &str) -> Result<String> {
-        let existing = self.categories()?;
-        self.check_category_name(name, None, &existing)?;
+        self.cat_add(CATEGORY, name, colour)
+    }
+    /// Sorted by position.
+    pub fn categories(&self) -> Result<Vec<(String, Category)>> {
+        self.cat_list(CATEGORY)
+    }
+    pub fn update_category(&self, id: &str, c: Category) -> Result<()> {
+        self.cat_update(CATEGORY, id, c)
+    }
+    /// Entries in a deleted category read as uncategorised; they aren't rewritten.
+    pub fn delete_category(&self, id: &str) -> Result<()> {
+        self.cat_delete(CATEGORY, id)
+    }
+
+    pub fn add_image_category(&self, name: &str) -> Result<String> {
+        self.cat_add(IMAGE_CATEGORY, name, "")
+    }
+    pub fn image_categories(&self) -> Result<Vec<(String, Category)>> {
+        self.cat_list(IMAGE_CATEGORY)
+    }
+    pub fn update_image_category(&self, id: &str, c: Category) -> Result<()> {
+        self.cat_update(IMAGE_CATEGORY, id, c)
+    }
+    pub fn delete_image_category(&self, id: &str) -> Result<()> {
+        self.cat_delete(IMAGE_CATEGORY, id)
+    }
+
+    fn cat_add(&self, kind: i64, name: &str, colour: &str) -> Result<String> {
+        let existing = self.cat_list(kind)?;
+        check_category_name(name, None, &existing)?;
         let id = hex(&crypto::random::<16>());
         let c = Category { name: name.trim().into(), colour: colour.into(), position: existing.len() as i64 };
-        self.put(&id, CATEGORY, None, Some(&c))?;
+        self.put(&id, kind, Some(&c))?;
         Ok(id)
     }
 
-    /// Sorted by position.
-    pub fn categories(&self) -> Result<Vec<(String, Category)>> {
-        let mut v = self.all::<Category>(CATEGORY)?;
+    fn cat_list(&self, kind: i64) -> Result<Vec<(String, Category)>> {
+        let mut v = self.all::<Category>(kind)?;
         v.sort_by_key(|(_, c)| c.position);
         Ok(v)
     }
 
-    pub fn update_category(&self, id: &str, mut c: Category) -> Result<()> {
-        let (_, rev) = self.get::<Category>(id, CATEGORY)?;
-        self.check_category_name(&c.name, Some(id), &self.categories()?)?;
+    fn cat_update(&self, kind: i64, id: &str, mut c: Category) -> Result<()> {
+        self.get::<Category>(id, kind)?;
+        check_category_name(&c.name, Some(id), &self.cat_list(kind)?)?;
         c.name = c.name.trim().into();
-        self.put(id, CATEGORY, Some(&rev), Some(&c))
+        self.put(id, kind, Some(&c))
     }
 
-    /// Entries in a deleted category read as uncategorised; they aren't rewritten.
-    pub fn delete_category(&self, id: &str) -> Result<()> {
-        let (_, rev) = self.get::<Category>(id, CATEGORY)?;
-        self.put::<()>(id, CATEGORY, Some(&rev), None)
-    }
-
-    fn check_category_name(&self, name: &str, skip: Option<&str>, existing: &[(String, Category)]) -> Result<()> {
-        check_name(name, "a category")?;
-        let taken = existing.iter().any(|(id, c)| Some(id.as_str()) != skip && c.name.eq_ignore_ascii_case(name.trim()));
-        if taken { Err(Error::Invalid(format!("a category called '{}' already exists", name.trim()))) } else { Ok(()) }
+    fn cat_delete(&self, kind: i64, id: &str) -> Result<()> {
+        self.get::<Category>(id, kind)?;
+        self.put::<()>(id, kind, None)
     }
 
     // ---- records ----
 
-    /// Writes a record with a new revision; `None` payload leaves a tombstone.
-    fn put<T: Serialize>(&self, id: &str, kind: i64, base_rev: Option<&str>, payload: Option<&T>) -> Result<()> {
+    /// Writes a record with a new revision, remembering the revisions it replaces. `None` leaves a tombstone.
+    pub(crate) fn put<T: Serialize>(&self, id: &str, kind: i64, payload: Option<&T>) -> Result<()> {
+        let prev: Option<(String, Option<String>)> =
+            self.db.query_row("SELECT rev, base_rev FROM records WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let base = prev.map(|(rev, base)| lineage(&[rev.as_str()], base.as_deref()));
+        self.write_record(id, kind, base.as_deref(), payload)
+    }
+
+    /// `put` with an explicit lineage (conflict resolution merges two).
+    pub(crate) fn write_record<T: Serialize>(&self, id: &str, kind: i64, base: Option<&str>, payload: Option<&T>) -> Result<()> {
         let rev = self.next_rev()?;
         let blob = match payload {
             Some(p) => Some(crypto::seal(&self.records_key, &Zeroizing::new(serde_json::to_vec(p)?), self.aad(id, kind, &rev).as_bytes())),
             None => None,
         };
         self.db.execute(
-            "INSERT INTO records(id, kind, rev, base_rev, deleted, blob) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET rev=excluded.rev, base_rev=excluded.base_rev, deleted=excluded.deleted, blob=excluded.blob",
-            params![id, kind, rev, base_rev, blob.is_none(), blob],
+            "INSERT INTO records(id, kind, rev, base_rev, deleted, blob, seq) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, rev=excluded.rev, base_rev=excluded.base_rev,
+                 deleted=excluded.deleted, blob=excluded.blob, seq=excluded.seq",
+            params![id, kind, rev, base, blob.is_none(), blob, self.next_seq()?],
         )?;
-        Ok(())
+        self.set_meta("last_change", &now_secs().to_string())
     }
 
-    fn get<T: DeserializeOwned>(&self, id: &str, kind: i64) -> Result<(T, String)> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, id: &str, kind: i64) -> Result<T> {
         let (rev, blob): (String, Vec<u8>) = self
             .db
             .query_row("SELECT rev, blob FROM records WHERE id=?1 AND kind=?2 AND deleted=0", params![id, kind], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
             .ok_or(Error::NotFound)?;
-        let plain = crypto::open(&self.records_key, &blob, self.aad(id, kind, &rev).as_bytes())?;
-        Ok((serde_json::from_slice(&plain)?, rev))
+        self.decode(id, kind, &rev, &blob)
     }
 
-    fn all<T: DeserializeOwned>(&self, kind: i64) -> Result<Vec<(String, T)>> {
+    pub(crate) fn all<T: DeserializeOwned>(&self, kind: i64) -> Result<Vec<(String, T)>> {
         let mut st = self.db.prepare("SELECT id, rev, blob FROM records WHERE kind=?1 AND deleted=0")?;
         let rows = st.query_map([kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?)))?;
         let mut out = Vec::new();
         for row in rows {
             let (id, rev, blob) = row?;
-            let plain = crypto::open(&self.records_key, &blob, self.aad(&id, kind, &rev).as_bytes())?;
-            out.push((id, serde_json::from_slice(&plain)?));
+            out.push((id.clone(), self.decode(&id, kind, &rev, &blob)?));
         }
         Ok(out)
     }
 
+    pub(crate) fn decode<T: DeserializeOwned>(&self, id: &str, kind: i64, rev: &str, blob: &[u8]) -> Result<T> {
+        let plain = crypto::open(&self.records_key, blob, self.aad(id, kind, rev).as_bytes())?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+
+    fn kind_of(&self, id: &str) -> Result<i64> {
+        self.db.query_row("SELECT kind FROM records WHERE id=?1 AND deleted=0", [id], |r| r.get(0)).optional()?.ok_or(Error::NotFound)
+    }
+
     /// Binds a payload to its vault, record, kind and revision, so it can't be moved or replayed.
-    fn aad(&self, id: &str, kind: i64, rev: &str) -> String {
+    pub(crate) fn aad(&self, id: &str, kind: i64, rev: &str) -> String {
         format!("{}|{id}|{kind}|{rev}", self.vault_id)
     }
 
+    pub(crate) fn subkey(&self, label: &str) -> Key {
+        crypto::subkey(&self.vk, self.vault_id.as_bytes(), label)
+    }
+
     /// Hybrid logical clock: wall-clock milliseconds, a counter for ties or a clock that went back, and the device id.
-    /// shortcut: doesn't merge clocks from other devices yet; B5 (sync) adds that.
     fn next_rev(&self) -> Result<String> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        let last: Option<String> = self.db.query_row("SELECT v FROM meta WHERE k='last_rev'", [], |r| r.get(0)).optional()?;
-        let parsed = last.as_deref().and_then(|r| {
-            let mut it = r.splitn(3, '-');
-            Some((it.next()?.parse::<u64>().ok()?, it.next()?.parse::<u32>().ok()?))
-        });
-        let (ms, n) = match parsed {
+        let (ms, n) = match self.meta("last_rev")?.as_deref().and_then(parse_rev) {
             Some((lms, ln)) if lms >= now => (lms, ln + 1),
             _ => (now, 0),
         };
         let rev = format!("{ms:013}-{n:06}-{}", self.device_id);
-        self.db.execute("INSERT INTO meta(k, v) VALUES('last_rev', ?1) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [&rev])?;
+        self.set_meta("last_rev", &rev)?;
         Ok(rev)
     }
+
+    /// Moves this device's clock past a revision seen from another device, so later edits sort after it.
+    pub(crate) fn observe_rev(&self, rev: &str) -> Result<()> {
+        let theirs = parse_rev(rev);
+        if theirs > self.meta("last_rev")?.as_deref().and_then(parse_rev) {
+            let (ms, n) = theirs.expect("compared greater than None, so it is Some");
+            self.set_meta("last_rev", &format!("{ms:013}-{n:06}-{}", self.device_id))?;
+        }
+        Ok(())
+    }
+
+    /// Local change counter: every written or received record gets the next number.
+    pub(crate) fn next_seq(&self) -> Result<i64> {
+        let n = self.meta("seq")?.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0) + 1;
+        self.set_meta("seq", &n.to_string())?;
+        Ok(n)
+    }
+
+    pub(crate) fn meta(&self, k: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT v FROM meta WHERE k=?1", [k], |r| r.get(0)).optional()?)
+    }
+
+    pub(crate) fn set_meta(&self, k: &str, v: &str) -> Result<()> {
+        self.db.execute("INSERT INTO meta(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [k, v])?;
+        Ok(())
+    }
+}
+
+pub(crate) fn read_key_file(bytes: &[u8]) -> Result<KeyFile> {
+    let kf: KeyFile = serde_json::from_slice(bytes)?;
+    if kf.format != 1 {
+        return Err(Error::Corrupt(format!("unknown key file format {}", kf.format)));
+    }
+    Ok(kf)
+}
+
+pub(crate) fn unwrap_vault_key(kf: &KeyFile, password: &str) -> Result<Key> {
+    let kek = crypto::derive_kek(password, &unhex(&kf.salt)?, kf.kdf)?;
+    let raw = crypto::open(&kek, &unhex(&kf.wrapped)?, wrap_aad(&kf.vault_id).as_bytes()).map_err(|e| match e {
+        Error::Tampered => Error::WrongPassword,
+        e => e,
+    })?;
+    Ok(Zeroizing::new(raw[..].try_into().map_err(|_| Error::Corrupt("vault key has the wrong length".into()))?))
+}
+
+/// Refuses a folder that already holds a vault, and clears what an interrupted setup left behind.
+pub(crate) fn check_new_vault(dir: &Path) -> Result<()> {
+    if Vault::exists(dir) {
+        return Err(Error::Exists);
+    }
+    for leftover in [DB_FILE, "vault.db-wal", "vault.db-shm"] {
+        // Without its key file this database can never be opened.
+        let _ = fs::remove_file(dir.join(leftover));
+    }
+    Ok(())
+}
+
+fn check_master_password(pw: &str) -> Result<()> {
+    if pw.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(Error::Invalid(format!("the master password needs at least {MIN_PASSWORD_CHARS} characters")));
+    }
+    Ok(())
+}
+
+fn check_category_name(name: &str, skip: Option<&str>, existing: &[(String, Category)]) -> Result<()> {
+    check_name(name, "a category")?;
+    let taken = existing.iter().any(|(id, c)| Some(id.as_str()) != skip && c.name.eq_ignore_ascii_case(name.trim()));
+    if taken { Err(Error::Invalid(format!("a category called '{}' already exists", name.trim()))) } else { Ok(()) }
+}
+
+/// Newest first, at most LINEAGE revisions, comma separated.
+pub(crate) fn lineage(newest: &[&str], older: Option<&str>) -> String {
+    let mut out: Vec<&str> = newest.to_vec();
+    for r in older.unwrap_or("").split(',').filter(|r| !r.is_empty()) {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out.truncate(LINEAGE);
+    out.join(",")
+}
+
+fn parse_rev(r: &str) -> Option<(u64, u32)> {
+    let mut it = r.splitn(3, '-');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
 }
 
 fn wrap_aad(vault_id: &str) -> String {
     format!("rpv/vault-key/v1|{vault_id}")
 }
 
-fn check_name(name: &str, what: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str, what: &str) -> Result<()> {
     if name.trim().is_empty() { Err(Error::Invalid(format!("{what} needs a name"))) } else { Ok(()) }
 }
 
-fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// Write to a temporary file, then rename over the target, so a crash never leaves half a file.
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let mut f = fs::File::create(&tmp)?;
     std::io::Write::write_all(&mut f, data)?;
@@ -414,6 +640,7 @@ mod tests {
         let e = v.entry(&id).unwrap();
         assert_eq!((e.name.as_str(), e.password.as_str()), ("GitHub", "first-password"));
         assert_eq!(v.device_name().unwrap(), "My PC");
+        assert_eq!(v.device_private_key().unwrap().len(), 32);
         assert!(matches!(Vault::create_with(&t.0, PW, "again", FAST), Err(Error::Exists)));
     }
 
@@ -490,12 +717,13 @@ mod tests {
     }
 
     #[test]
-    fn categories_and_revisions() {
+    fn categories_devices_and_revisions() {
         let t = temp();
         let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
         let work = v.add_category("Work", "#00ff88").unwrap();
         assert!(matches!(v.add_category("work", ""), Err(Error::Invalid(_))));
         let home = v.add_category("Home", "").unwrap();
+        v.add_image_category("Work").unwrap(); // image categories are a separate list
 
         let mut c = v.categories().unwrap()[0].1.clone();
         c.name = "Office".into();
@@ -509,10 +737,32 @@ mod tests {
         assert_eq!(v.categories().unwrap().len(), 1);
         assert_eq!(v.entry(&id).unwrap().category, Some(home)); // dangling id reads as uncategorised in the UI
 
+        v.rename_device("Laptop").unwrap();
+        assert_eq!(v.devices().unwrap()[0].name, "Laptop");
+
         let r1 = v.next_rev().unwrap();
         let r2 = v.next_rev().unwrap();
         assert!(r2 > r1);
         let base: Option<String> = v.db.query_row("SELECT base_rev FROM records WHERE id=?1", [&work], |r| r.get(0)).unwrap();
         assert!(base.is_some());
+        assert_eq!(lineage(&["c"], Some("b,a,c")), "c,b,a");
+    }
+
+    #[test]
+    fn change_master_password_rewraps_only_the_key() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        let id = v.add_entry(sample("Mail")).unwrap();
+        let blob_before: Vec<u8> = v.db.query_row("SELECT blob FROM records WHERE id=?1", [&id], |r| r.get(0)).unwrap();
+        assert!(matches!(v.change_master_password("wrong current pw", "a brand new password"), Err(Error::WrongPassword)));
+        assert!(matches!(v.change_master_password(PW, "too short"), Err(Error::Invalid(_))));
+        v.change_master_password(PW, "a brand new password").unwrap();
+        drop(v);
+
+        assert!(matches!(Vault::unlock(&t.0, PW), Err(Error::WrongPassword)));
+        let v = Vault::unlock(&t.0, "a brand new password").unwrap();
+        let blob_after: Vec<u8> = v.db.query_row("SELECT blob FROM records WHERE id=?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(blob_before, blob_after);
+        assert_eq!(v.entry(&id).unwrap().name, "Mail");
     }
 }

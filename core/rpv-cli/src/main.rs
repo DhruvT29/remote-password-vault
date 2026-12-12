@@ -32,16 +32,69 @@ Other:
   gen [length] [nosymbols]   generate a password (default 20 with symbols)
   stats                 dashboard numbers
   import [file]         import from vault.py (default: .secure_vault.enc in your home folder)
-  lock                 lock and go back to the password prompt
+  passwd                change the master password
+Images and PDFs:
+  imgs                  list images
+  img-add <file> [name] add an image or PDF (images over 10 MB are shrunk)
+  img-save <id> <file>  write a decrypted copy (for checking only)
+  img-cats | img-cat-add <name>
+Devices:
+  devices               linked devices
+  rename-device <name>
+  link                  show a code for a new device to join with
+  link-scan <code>      link a new device that shows a code (one without a camera)
+Sync and backup:
+  sync-setup <owner/repo>   save the private sync repository and a token
+  sync                  sync through GitHub
+  sync-folder <folder>  sync through a folder instead
+  wifi-serve            wait for a linked device on this Wi-Fi (2 minutes)
+  wifi-sync [ip:port]   find a waiting device (or use the address) and sync
+  conflicts | resolve <id> mine|theirs
+  backup <file> | restore-backup <file>
+  lock                lock and go back to the password prompt
   quit";
 
 fn main() {
-    let dir = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("rpv-dev-vault"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = args.first().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("rpv-dev-vault"));
     println!("Remote Password Vault, core preview. Vault folder: {}", dir.display());
+    // Joining from a new device: `rpv-cli <folder> join "<code>"`, or `rpv-cli <folder> receive` to show a code.
+    match args.get(1).map(String::as_str) {
+        Some("join") => {
+            let (Some(name), Some(pw)) = (ask("Name for this device: "), secret("Master password: ")) else { return };
+            match rpv_core::link_join(&dir, args.get(2).map(String::as_str).unwrap_or(""), &name, &pw) {
+                Ok(_) => println!("Linked. Start again without 'join' to unlock."),
+                Err(e) => println!("Linking failed: {e}"),
+            }
+            return;
+        }
+        Some("receive") => {
+            let (Some(name), Some(pw)) = (ask("Name for this device: "), secret("Master password: ")) else { return };
+            let result = rpv_core::link_invite_receiver().and_then(|inv| {
+                println!("Scan this code from a linked device (link-scan), within 2 minutes:\n{}", inv.qr);
+                rpv_core::link_receive(&dir, inv, &name, &pw)
+            });
+            match result {
+                Ok(_) => println!("Linked. Start again without 'receive' to unlock."),
+                Err(e) => println!("Linking failed: {e}"),
+            }
+            return;
+        }
+        _ => {}
+    }
     while let Some(vault) = login(&dir) {
         match vault.device_name() {
             Ok(name) => println!("Unlocked on '{name}'. Type 'help' for commands."),
             Err(e) => println!("Unlocked, but the device record failed to load: {e}"),
+        }
+        if vault.backup_reminder_due().unwrap_or(false) {
+            println!("Reminder: no backup for over 5 days, and the vault has changed since. Use 'backup <file>'.");
+            let _ = vault.backup_reminder_shown();
+        }
+        if let Ok(c) = vault.conflicts()
+            && !c.is_empty()
+        {
+            println!("{} entr{} changed on two devices at once. Type 'conflicts'.", c.len(), if c.len() == 1 { "y was" } else { "ies were" });
         }
         if !session(&vault) {
             return;
@@ -133,6 +186,79 @@ fn session(v: &Vault) -> bool {
             "gen" => gen_password(arg),
             "stats" => stats(v),
             "import" => import(v, arg),
+            "passwd" => {
+                let cur = secret("Current master password: ").unwrap_or_default();
+                let new = secret("New master password: ").unwrap_or_default();
+                if secret("New master password again: ").unwrap_or_default() != new {
+                    Err(Error::Invalid("the new passwords don't match".into()))
+                } else {
+                    v.change_master_password(&cur, &new).map(|_| println!("Changed. Other devices ask for it after their next sync."))
+                }
+            }
+            "imgs" => imgs(v),
+            "img-add" => {
+                let (file, name) = arg.split_once(' ').unwrap_or((arg, ""));
+                let name = if name.is_empty() { Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { name.into() };
+                std::fs::read(file)
+                    .map_err(Error::Io)
+                    .and_then(|bytes| v.add_file(&name, &bytes, None))
+                    .and_then(|id| v.image(&id).map(|m| println!("Added {} ({}, {} KB).", &id[..6], m.mime, m.size / 1024)))
+            }
+            "img-save" => {
+                let (id, file) = arg.split_once(' ').unwrap_or((arg, ""));
+                find_image(v, id).and_then(|id| v.file_bytes(&id)).and_then(|b| std::fs::write(file.trim(), &b[..]).map_err(Error::Io)).map(|_| println!("Written (unencrypted: delete it when done)."))
+            }
+            "img-cats" => v.image_categories().map(|cs| cs.iter().for_each(|(id, c)| println!("{}  {}", &id[..6], c.name))),
+            "img-cat-add" => v.add_image_category(arg).map(|_| println!("Image category added.")),
+            "devices" => v.devices().map(|ds| ds.iter().for_each(|d| println!("{}{}", d.name, if d.this_device { "  (this device)" } else { "" }))),
+            "rename-device" => v.rename_device(arg).map(|_| println!("Renamed.")),
+            "link" => v.link_invite().and_then(|inv| {
+                println!("On the new device run:  rpv-cli <folder> join \"{}\"   (within 2 minutes)", inv.qr);
+                v.link_send(inv, |name| ask(&format!("Link the device '{name}'? (y/n) ")).is_some_and(|a| a.trim().eq_ignore_ascii_case("y")))
+            })
+            .map(|name| println!("Linked '{name}'.")),
+            "link-scan" => v
+                .link_scan(arg.trim_matches('"'), |name| ask(&format!("Link the device '{name}'? (y/n) ")).is_some_and(|a| a.trim().eq_ignore_ascii_case("y")))
+                .map(|name| println!("Linked '{name}'.")),
+            "sync-setup" => {
+                let token = secret("GitHub access token (only for this repository): ").unwrap_or_default();
+                v.set_github(arg, &token).map(|_| println!("Saved. Type 'sync'."))
+            }
+            "sync" => v.sync_github().map(report),
+            "sync-folder" => v.sync_folder(Path::new(arg)).map(report),
+            "wifi-serve" => rpv_core::wifi_listener().and_then(|l| {
+                let port = l.local_addr().map_err(Error::Io)?.port();
+                let _advert = v.wifi_advertise(port)?;
+                println!("Waiting on port {port} for 2 minutes. On the other device: wifi-sync");
+                v.wifi_serve_one(&l, std::time::Duration::from_secs(120))
+            })
+            .map(report),
+            "wifi-sync" => {
+                let addr = if arg.is_empty() {
+                    println!("Looking for your devices on this network...");
+                    v.wifi_discover(std::time::Duration::from_secs(5)).and_then(|found| found.into_iter().next().ok_or_else(|| Error::Invalid("no device found; run wifi-serve on it first".into())))
+                } else {
+                    arg.parse().map_err(|_| Error::Invalid("give an address like 192.168.1.5:50123".into()))
+                };
+                addr.and_then(|a| v.wifi_sync(a)).map(report)
+            }
+            "conflicts" => v.conflicts().map(|cs| {
+                if cs.is_empty() {
+                    println!("No conflicts.");
+                }
+                for c in cs {
+                    println!("{}  {}\n    mine:   {} / {} / modified {}\n    theirs: {} / {} / modified {}", &c.id[..6], c.mine.name, c.mine.username, c.mine.url, when(c.mine.modified), c.theirs.username, c.theirs.url, when(c.theirs.modified));
+                }
+            }),
+            "resolve" => {
+                let (id, which) = arg.split_once(' ').unwrap_or((arg, ""));
+                match which.trim() {
+                    "mine" | "theirs" => find(v, id).and_then(|id| v.resolve_conflict(&id, which.trim() == "theirs")).map(|_| println!("Resolved; it reaches the other devices at the next sync.")),
+                    _ => Err(Error::Invalid("say 'mine' or 'theirs'".into())),
+                }
+            }
+            "backup" => v.backup_to(Path::new(arg)).map(|n| println!("Backed up {n} records. Upload the file to your Google Drive.")),
+            "restore-backup" => restore_backup(v, arg),
             "lock" => return true,
             "quit" | "exit" => return false,
             _ => {
@@ -315,6 +441,56 @@ fn import(v: &Vault, arg: &str) -> rpv_core::Result<()> {
         }
         Err(Error::WrongPassword) => Err(Error::Invalid("wrong password for that vault.py file".into())),
         Err(e) => Err(e),
+    }
+}
+
+fn imgs(v: &Vault) -> rpv_core::Result<()> {
+    let list = v.images()?;
+    if list.is_empty() {
+        println!("(no images)");
+    }
+    for (id, m) in list {
+        let dims = if m.width > 0 { format!("{}x{}", m.width, m.height) } else { "-".into() };
+        println!("{}  {:<24} {:<16} {:>9} {:>6} KB{}", &id[..6], m.name, m.mime, dims, m.size / 1024, if m.trashed.is_some() { "  (trash)" } else { "" });
+    }
+    Ok(())
+}
+
+fn restore_backup(v: &Vault, file: &str) -> rpv_core::Result<()> {
+    let path = Path::new(file);
+    let items = v.restore_preview(path)?;
+    if items.is_empty() {
+        println!("Everything in this backup is already here.");
+        return Ok(());
+    }
+    for (i, it) in items.iter().enumerate() {
+        println!("{:>3}. [{}] {} {}", i + 1, if it.deleted_since { ' ' } else { 'x' }, it.kind, it.name);
+        if it.deleted_since {
+            println!("        (deleted for good after this backup; unticked)");
+        }
+    }
+    let pick = ask("Enter restores the ticked ones; or type numbers (e.g. 1,3), 'all' or 'none': ").unwrap_or_default();
+    let chosen: Vec<String> = match pick.trim() {
+        "" => items.iter().filter(|i| !i.deleted_since).map(|i| i.id.clone()).collect(),
+        "all" => items.iter().map(|i| i.id.clone()).collect(),
+        "none" => Vec::new(),
+        list => list.split(',').filter_map(|n| n.trim().parse::<usize>().ok()).filter_map(|n| items.get(n.wrapping_sub(1))).map(|i| i.id.clone()).collect(),
+    };
+    let n = v.restore_backup(path, &chosen)?;
+    println!("Restored {n}.");
+    Ok(())
+}
+
+fn report(r: rpv_core::SyncReport) {
+    println!("Sent {}, received {}.{}", r.sent, r.received, if r.conflicts > 0 { format!(" {} new conflict(s): type 'conflicts'.", r.conflicts) } else { String::new() });
+}
+
+fn find_image(v: &Vault, prefix: &str) -> rpv_core::Result<String> {
+    let hits: Vec<String> = v.images()?.into_iter().map(|(id, _)| id).filter(|id| !prefix.is_empty() && id.starts_with(prefix)).collect();
+    match hits.len() {
+        1 => Ok(hits.into_iter().next().unwrap()),
+        0 => Err(Error::Invalid(format!("no image id starts with '{prefix}' (see 'imgs')"))),
+        _ => Err(Error::Invalid("several images match; type more characters".into())),
     }
 }
 
