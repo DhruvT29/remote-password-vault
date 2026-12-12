@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'clipboard.dart';
-import 'main.dart';
+import 'entry_editor.dart';
+import 'ui.dart';
 import 'vault_api.dart' as rpv;
 
 // Category list filters that aren't a category id.
@@ -15,10 +17,10 @@ class PasswordsPage extends StatefulWidget {
   const PasswordsPage({super.key});
 
   @override
-  State<PasswordsPage> createState() => _PasswordsPageState();
+  State<PasswordsPage> createState() => PasswordsPageState();
 }
 
-class _PasswordsPageState extends State<PasswordsPage> {
+class PasswordsPageState extends State<PasswordsPage> {
   List<rpv.EntryCard> _entries = [], _found = [];
   List<rpv.CategoryCard> _categories = [];
   List<String> _recent = [];
@@ -30,6 +32,39 @@ class _PasswordsPageState extends State<PasswordsPage> {
   @override
   void initState() {
     super.initState();
+    _load().then((_) => _restoreDraft());
+  }
+
+  /// FEATURES 25: an editor left open at the last auto-lock comes back with what was typed.
+  Future<void> _restoreDraft() async {
+    try {
+      final draft = await rpv.takeDraft();
+      if (draft == null || !mounted) return;
+      final fields = jsonDecode(draft) as Map<String, dynamic>;
+      toast(context, 'Restored your unsaved changes');
+      await _edit(fields['id'] as String?, draft: fields);
+    } catch (_) {
+      // A draft that can't be read is dropped; it was removed as it was read.
+    }
+  }
+
+  /// Opens the editor: a new entry without `id`. Home's ADD PASSWORD button calls this.
+  Future<void> add() => _edit(null);
+
+  Future<void> _edit(String? id, {Map<String, dynamic>? draft}) async {
+    final message = await showEntryEditor(context, id: id, categories: _categories, draft: draft);
+    if (message == null || !mounted) return;
+    toast(context, message);
+    _load();
+  }
+
+  Future<void> _open(rpv.EntryCard e) async {
+    try {
+      final host = await copyAndOpen(e.id, e.url);
+      if (mounted) toast(context, 'Password copied · opened $host');
+    } catch (err) {
+      if (mounted) toast(context, errorText(err), color: danger, icon: Icons.error_outline);
+    }
     _load();
   }
 
@@ -193,7 +228,7 @@ class _PasswordsPageState extends State<PasswordsPage> {
   Widget _categoryList() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('CATEGORIES', style: _label)),
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('CATEGORIES', style: label)),
           for (final (id, name, colour, count, icon) in _filters)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
@@ -258,7 +293,7 @@ class _PasswordsPageState extends State<PasswordsPage> {
     final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('ENCRYPTED RECORDS', style: _label.copyWith(color: accent.withValues(alpha: 0.7))),
+        Text('ENCRYPTED RECORDS', style: label.copyWith(color: accent.withValues(alpha: 0.7))),
         const SizedBox(height: 6),
         Text(_title, style: mono.copyWith(fontSize: 22, fontWeight: FontWeight.bold)),
       ],
@@ -280,12 +315,12 @@ class _PasswordsPageState extends State<PasswordsPage> {
             child: Center(
               child: Text(
                 _entries.isEmpty ? 'NO PASSWORDS YET' : 'NOTHING MATCHES',
-                style: _label.copyWith(fontSize: 11),
+                style: label.copyWith(fontSize: 11),
               ),
             ),
           ),
         for (final (title, cards) in sections) ...[
-          if (title != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(title, style: _label)),
+          if (title != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(title, style: label)),
           LayoutBuilder(builder: (context, box) {
             final columns = box.maxWidth >= 700 ? 2 : 1;
             final width = (box.maxWidth - 16 * (columns - 1)) / columns;
@@ -303,6 +338,8 @@ class _PasswordsPageState extends State<PasswordsPage> {
                       onCopyPassword: () => _copyPassword(e),
                       onCopyUsername: () => _copyUsername(e),
                       onFavourite: () => _toggleFavourite(e),
+                      onEdit: () => _edit(e.id),
+                      onOpen: () => _open(e),
                     ),
                   ),
               ],
@@ -313,14 +350,6 @@ class _PasswordsPageState extends State<PasswordsPage> {
       ],
     );
   }
-}
-
-final _label = mono.copyWith(fontSize: 9, letterSpacing: 2, color: faint);
-
-/// `#rrggbb` from a category, or muted grey if it isn't one.
-Color colourOf(String hex) {
-  final v = int.tryParse(hex.replaceFirst('#', ''), radix: 16);
-  return v == null || hex.length != 7 ? muted : Color(0xFF000000 | v);
 }
 
 class _StatTile {
@@ -346,7 +375,7 @@ class _StatCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(tile.label, style: _label),
+                  Text(tile.label, style: label),
                   SizedBox(height: wide ? 14 : 8),
                   Text.rich(
                     TextSpan(children: [
@@ -427,11 +456,13 @@ class _EntryCardView extends StatelessWidget {
     required this.onCopyPassword,
     required this.onCopyUsername,
     required this.onFavourite,
+    required this.onEdit,
+    required this.onOpen,
   });
   final rpv.EntryCard entry;
   final rpv.CategoryCard? category;
   final bool copied;
-  final VoidCallback onCopyPassword, onCopyUsername, onFavourite;
+  final VoidCallback onCopyPassword, onCopyUsername, onFavourite, onEdit, onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -465,7 +496,7 @@ class _EntryCardView extends StatelessWidget {
                     Text(entry.name,
                         style: mono.copyWith(fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 6),
-                    _Pill(category?.name ?? 'Uncategorised', colour),
+                    Pill(category?.name ?? 'Uncategorised', colour),
                   ],
                 ),
               ),
@@ -475,10 +506,12 @@ class _EntryCardView extends StatelessWidget {
                 icon: Icon(entry.favourite ? Icons.star : Icons.star_outline, size: 20),
                 color: entry.favourite ? accent : faint,
               ),
+              const SizedBox(width: 4),
+              _CardButton(Icons.edit_outlined, 'EDIT', onEdit),
             ],
           ),
           const SizedBox(height: 18),
-          Text('USERNAME / EMAIL', style: _label),
+          Text('USERNAME / EMAIL', style: label),
           const SizedBox(height: 6),
           Row(
             children: [
@@ -507,15 +540,17 @@ class _EntryCardView extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(children: [
-                      Text('PASSWORD', style: _label),
+                      Text('PASSWORD', style: label),
                       // FEATURES 20: weak passwords are flagged.
-                      if (entry.weak) ...[const SizedBox(width: 8), const _Pill('Weak', danger)],
+                      if (entry.weak) ...[const SizedBox(width: 8), const Pill('Weak', danger)],
                     ]),
                     const SizedBox(height: 6),
                     Text('•' * 12, style: mono.copyWith(fontSize: 13, letterSpacing: 1, color: const Color(0xFFCBD5E1))),
                   ],
                 ),
               ),
+              // FEATURES 22: only when a website is saved.
+              if (entry.url.isNotEmpty) ...[_CardButton(Icons.open_in_new, 'OPEN', onOpen), const SizedBox(width: 8)],
               _CopyButton(copied: copied, onPressed: onCopyPassword),
             ],
           ),
@@ -523,23 +558,6 @@ class _EntryCardView extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Pill extends StatelessWidget {
-  const _Pill(this.text, this.colour);
-  final String text;
-  final Color colour;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: colour.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: colour.withValues(alpha: 0.5)),
-        ),
-        child: Text(text.toUpperCase(), style: mono.copyWith(fontSize: 8, letterSpacing: 1.2, color: colour)),
-      );
 }
 
 /// Outlined COPY; bright green COPIED for a moment after (Neon Vault's pressed state).
@@ -561,6 +579,27 @@ class _CopyButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(6),
             side: BorderSide(color: accent.withValues(alpha: copied ? 1 : 0.3)),
           ),
+        ),
+      );
+}
+
+/// Neon Vault's small outlined card buttons (EDIT, OPEN).
+class _CardButton extends StatelessWidget {
+  const _CardButton(this.icon, this.text, this.onPressed);
+  final IconData icon;
+  final String text;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 14),
+        label: Text(text, style: const TextStyle(fontSize: 12, letterSpacing: 1.2)),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: muted,
+          side: const BorderSide(color: line),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         ),
       );
 }

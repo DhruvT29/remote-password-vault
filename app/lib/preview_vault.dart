@@ -1,18 +1,35 @@
 // Web preview only. The vault core (Rust, SQLite) can't run in a browser, so web builds use this
-// stand-in with the same calls as src/rust/api/vault.dart. It keeps one pretend vault in memory
+// stand-in with the same calls as src/rust/api/*.dart. It keeps one pretend vault in memory
 // until the tab reloads, and nothing is encrypted or saved: never use the web build for real data.
+import 'dart:math';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show PlatformInt64Util;
 
-import 'src/rust/api/vault.dart' show CategoryCard, EntryCard;
+import 'src/rust/api/passwords.dart' show CategoryCard, EntryCard, EntryDetails, EntryInput, Version;
 
-export 'src/rust/api/vault.dart' show CategoryCard, EntryCard;
+export 'src/rust/api/passwords.dart' show CategoryCard, EntryCard, EntryDetails, EntryInput, Version;
 
-String? _password, _device;
+String? _password, _device, _draft;
 DateTime? _deadline;
 final _recent = <String>[];
 
 // Add ?lock=75 to the address to shorten auto-lock and preview the warning.
 final _autoLock = Duration(seconds: int.tryParse(Uri.base.queryParameters['lock'] ?? '') ?? 15 * 60);
+
+int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+class _Entry {
+  _Entry(this.name, this.username, this.url, this.category, this.favourite, this.password, [this.notes = ''])
+      : created = _now() - 86400 * 40,
+        modified = _now() - 86400 * 3;
+  String name, username, url, notes, password;
+  String? category;
+  bool favourite;
+  int created, modified;
+  bool trashed = false;
+  final history = <(Version, String)>[];
+}
 
 // Pretend data, so each page has something to show.
 final _categories = [
@@ -23,21 +40,29 @@ final _categories = [
   ('c5', 'Social', '#ec4899'),
   ('c6', 'Work', '#a855f7'),
 ];
-final _entries = <String, (EntryCard, String password)>{
-  for (final (id, name, user, url, cat, fav, pw) in [
-    ('e1', 'GitHub', 'dev@example.com', 'https://github.com', 'c1', true, 'x7#Lq9!vR2@mZ4w'),
-    ('e2', 'Preview Console', 'preview@example.com', '', 'c3', false, 'Tr0ub4dor&3-horse'),
-    ('e3', 'Stripe Dashboard', 'finance@example.com', 'https://dashboard.stripe.com', 'c2', false, 'n8^Vd!2qPz@4LmKe'),
-    ('e4', 'Notion HQ', 'ops@example.com', 'https://notion.so', 'c6', false, 'Kp4!zR8#wQ2@vN6s'),
-    ('e5', 'Netflix', 'movies@example.com', 'https://netflix.com', 'c4', false, 'password1'),
-    ('e6', 'City Bank', 'me@example.com', '', 'c2', true, 'Qz9!mW2#rT6@yB4u'),
-    ('e7', 'Old forum', 'oldname', '', null, false, 'letmein'),
-  ])
-    id: (
-      EntryCard(id: id, name: name, username: user, url: url, category: cat, favourite: fav, weak: pw.length < 10),
-      pw,
-    ),
+final _entries = <String, _Entry>{
+  'e1': _Entry('GitHub', 'dev@example.com', 'https://github.com', 'c1', true, 'x7#Lq9!vR2@mZ4w', 'Primary code repository')
+    ..history.add((
+      Version(name: 'GitHub', username: 'dev@example.com', url: 'https://github.com', notes: '', category: 'c1',
+          modified: PlatformInt64Util.from(_now() - 86400 * 30)),
+      'old-Github-pass-2025',
+    )),
+  'e2': _Entry('Preview Console', 'preview@example.com', '', 'c3', false, 'Tr0ub4dor&3-horse'),
+  'e3': _Entry('Stripe Dashboard', 'finance@example.com', 'https://dashboard.stripe.com', 'c2', false, 'n8^Vd!2qPz@4LmKe'),
+  'e4': _Entry('Notion HQ', 'ops@example.com', 'notion.so', 'c6', false, 'Kp4!zR8#wQ2@vN6s'),
+  'e5': _Entry('Netflix', 'movies@example.com', 'https://netflix.com', 'c4', false, 'password1'),
+  'e6': _Entry('City Bank', 'me@example.com', '', 'c2', true, 'Qz9!mW2#rT6@yB4u', 'Card PIN is not stored here'),
+  'e7': _Entry('Old forum', 'oldname', '', null, false, 'letmein'),
 };
+
+// Rough stand-in for zxcvbn: length and variety.
+int passwordStrength({required String password}) {
+  final kinds = [RegExp('[a-z]'), RegExp('[A-Z]'), RegExp('[0-9]'), RegExp('[^a-zA-Z0-9]')]
+      .where((r) => r.hasMatch(password))
+      .length;
+  if (password.length < 8 || ['password', 'letmein'].any(password.toLowerCase().startsWith)) return 0;
+  return min(4, (password.length >= 12 ? 2 : 1) + (kinds >= 3 ? 2 : kinds - 1));
+}
 
 bool vaultExists({required String dir}) => _password != null;
 
@@ -67,37 +92,121 @@ int secondsLeft() {
 
 String deviceName() => _open(() => _device!);
 
+EntryCard _card(String id, _Entry e) => EntryCard(
+      id: id,
+      name: e.name,
+      username: e.username,
+      url: e.url,
+      category: e.category,
+      favourite: e.favourite,
+      weak: passwordStrength(password: e.password) < 3,
+    );
+
 Future<List<EntryCard>> entries({required String query}) async => _open(() {
       final q = query.trim().toLowerCase();
       return [
-        for (final (e, _) in _entries.values)
-          if ([e.name, e.username, e.url].any((f) => f.toLowerCase().contains(q))) e,
+        for (final MapEntry(key: id, value: e) in _entries.entries)
+          if (!e.trashed && [e.name, e.username, e.url, e.notes].any((f) => f.toLowerCase().contains(q))) _card(id, e),
       ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     });
 
 Future<List<CategoryCard>> categories() async => _open(() => [
       for (final (id, name, colour) in _categories)
-        CategoryCard(id: id, name: name, colour: colour, count: _entries.values.where((e) => e.$1.category == id).length),
+        CategoryCard(
+          id: id,
+          name: name,
+          colour: colour,
+          count: _entries.values.where((e) => !e.trashed && e.category == id).length,
+        ),
     ]);
 
 Future<List<String>> recent() async => _open(() => List.of(_recent));
 
-Future<void> setFavourite({required String id, required bool favourite}) async => _open(() {
-      final (e, pw) = _entries[id]!;
-      _entries[id] = (
-        EntryCard(id: e.id, name: e.name, username: e.username, url: e.url, category: e.category, favourite: favourite, weak: e.weak),
-        pw,
-      );
-    });
+Future<void> setFavourite({required String id, required bool favourite}) async =>
+    _open(() => _entries[id]!.favourite = favourite);
 
 Future<String?> copyPassword({required String id}) async => _open(() {
       _recent
         ..remove(id)
         ..insert(0, id);
       if (_recent.length > 5) _recent.removeLast();
-      return _entries[id]!.$2;
+      return _entries[id]!.password;
     });
 
 void clearClipboard() {}
+
+Future<EntryDetails> entryDetails({required String id}) async => _open(() {
+      final e = _entries[id]!;
+      return EntryDetails(
+        id: id,
+        name: e.name,
+        username: e.username,
+        url: e.url,
+        notes: e.notes,
+        category: e.category,
+        favourite: e.favourite,
+        strength: passwordStrength(password: e.password),
+        created: PlatformInt64Util.from(e.created),
+        modified: PlatformInt64Util.from(e.modified),
+        versions: [for (final (v, _) in e.history) v],
+      );
+    });
+
+Future<String> revealPassword({required String id}) async => _open(() => _entries[id]!.password);
+
+Future<String> versionPassword({required String id, required int index}) async =>
+    _open(() => _entries[id]!.history[index].$2);
+
+Future<String> addEntry({required EntryInput input}) async => _open(() {
+      if ((input.password ?? '').isEmpty) throw AnyhowException("the password can't be empty");
+      _checkName(input.name);
+      final id = 'e${_entries.length + 1}';
+      _entries[id] = _Entry(input.name.trim(), input.username.trim(), input.url.trim(), input.category, false,
+          input.password!, input.notes)
+        ..created = _now()
+        ..modified = _now();
+      return id;
+    });
+
+Future<void> updateEntry({required String id, required EntryInput input}) async => _open(() {
+      if (input.password == '') throw AnyhowException("the password can't be empty");
+      _checkName(input.name);
+      final e = _entries[id]!;
+      e.history.insert(0, (
+        Version(name: e.name, username: e.username, url: e.url, notes: e.notes, category: e.category,
+            modified: PlatformInt64Util.from(e.modified)),
+        e.password,
+      ));
+      if (e.history.length > 5) e.history.removeLast();
+      e
+        ..name = input.name.trim()
+        ..username = input.username.trim()
+        ..url = input.url.trim()
+        ..notes = input.notes
+        ..category = input.category
+        ..password = input.password ?? e.password
+        ..modified = _now();
+    });
+
+Future<void> trashEntry({required String id}) async => _open(() => _entries[id]!.trashed = true);
+
+String generatePassword({required int length, required bool symbols}) {
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  final chars = symbols ? '$letters!@#\$%^&*()-_=+[]{};:,.<>/?~' : letters;
+  final r = Random.secure();
+  return String.fromCharCodes([for (var i = 0; i < length; i++) chars.codeUnitAt(r.nextInt(chars.length))]);
+}
+
+Future<void> saveDraft({required String data}) async => _open(() => _draft = data);
+
+Future<String?> takeDraft() async => _open(() {
+      final d = _draft;
+      _draft = null;
+      return d;
+    });
+
+void _checkName(String name) {
+  if (name.trim().isEmpty) throw AnyhowException('an entry needs a name');
+}
 
 T _open<T>(T Function() f) => secondsLeft() > 0 ? f() : throw AnyhowException('the vault is locked');

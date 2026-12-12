@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'vault_api.dart' as rpv;
 
@@ -19,6 +20,20 @@ Future<void> copyPassword(String id) async {
 }
 
 Future<void> copyText(String text) => Clipboard.setData(ClipboardData(text: text));
+
+/// FEATURES 22: copies the password and opens the entry's website. Only web addresses open, so a
+/// synced entry can't launch other kinds of links. Returns the host it opened.
+Future<String> copyAndOpen(String id, String url) async {
+  final uri = Uri.tryParse(url.contains('://') ? url : 'https://$url');
+  if (uri == null || !{'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) {
+    throw const FormatException('only web addresses (http or https) can be opened');
+  }
+  await copyPassword(id);
+  if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+    throw const FormatException("couldn't open the browser");
+  }
+  return uri.host;
+}
 
 Future<void> _clear() async {
   final copied = _copied;

@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'main.dart';
+import 'entry_editor.dart';
 import 'passwords.dart';
+import 'ui.dart';
 import 'vault_api.dart' as rpv;
 
 /// The unlocked shell: Neon Vault's header with the auto-lock countdown and Lock.
@@ -18,8 +19,12 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final _device = rpv.deviceName();
+  final _passwords = GlobalKey<PasswordsPageState>();
   int _left = rpv.secondsLeft();
   late final Timer _tick;
+  bool _draftSaved = false;
+  // Android: the app may be closed once it's in the background, so an open editor is kept as a draft.
+  final _lifecycle = AppLifecycleListener(onPause: () => saveOpenDraft?.call());
 
   @override
   void initState() {
@@ -28,6 +33,11 @@ class _HomeState extends State<Home> {
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = rpv.secondsLeft();
       if (left == 0) return widget.onLock();
+      // FEATURES 25: an open editor is kept as a draft just before Rust locks (the keys go at 0).
+      if (left <= 3 && !_draftSaved) {
+        _draftSaved = true;
+        saveOpenDraft?.call();
+      }
       if (left <= 60 && _left > 60) _warn();
       setState(() => _left = left);
     });
@@ -36,6 +46,7 @@ class _HomeState extends State<Home> {
   @override
   void dispose() {
     _tick.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -105,8 +116,10 @@ class _HomeState extends State<Home> {
                             ),
                           ],
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -122,19 +135,28 @@ class _HomeState extends State<Home> {
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 12),
                             TextButton.icon(
                               onPressed: widget.onLock,
                               icon: const Icon(Icons.lock_outline, size: 16),
                               label: const Text('LOCK VAULT', style: TextStyle(letterSpacing: 1.6)),
                               style: TextButton.styleFrom(foregroundColor: const Color(0xFF62748E)),
                             ),
+                            FilledButton.icon(
+                              onPressed: () => _passwords.currentState?.add(),
+                              icon: const Icon(Icons.add, size: 16),
+                              label: const Text('ADD PASSWORD', style: TextStyle(letterSpacing: 1.4)),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: accent,
+                                foregroundColor: background,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                              ),
+                            ),
                           ],
                         ),
                       ],
                     ),
                   ),
-                  const Expanded(child: PasswordsPage()),
+                  Expanded(child: PasswordsPage(key: _passwords)),
                 ],
               ),
             ),

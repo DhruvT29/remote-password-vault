@@ -307,6 +307,23 @@ impl Vault {
         Ok(self.meta("recent")?.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect())
     }
 
+    /// Keeps an unsaved form (FEATURES 25), encrypted, on this device only, until `take_draft`. Replaces any earlier one.
+    pub fn save_draft(&self, data: &[u8]) -> Result<()> {
+        let sealed = crypto::seal(&self.subkey("rpv local v1"), data, self.draft_aad().as_bytes());
+        self.set_meta("draft", &hex(&sealed))
+    }
+
+    /// The saved draft, if any; it's removed as it's read.
+    pub fn take_draft(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let Some(sealed) = self.meta("draft")? else { return Ok(None) };
+        self.db.execute("DELETE FROM meta WHERE k='draft'", [])?;
+        Ok(Some(crypto::open(&self.subkey("rpv local v1"), &unhex(&sealed)?, self.draft_aad().as_bytes())?))
+    }
+
+    fn draft_aad(&self) -> String {
+        format!("rpv/draft/v1|{}|{}", self.vault_id, self.device_id)
+    }
+
     /// Saves edits. If anything other than the favourite flag changed, the previous content
     /// becomes one of the last five versions. Trash state and history are managed here, not by the caller.
     pub fn update_entry(&self, id: &str, mut e: Entry) -> Result<()> {
@@ -703,6 +720,21 @@ mod tests {
         v.mark_used(&ids[3]).unwrap();
         assert_eq!(v.recent().unwrap(), [3, 6, 5, 4, 2].map(|i| ids[i].clone()));
         assert_eq!(v.meta("seq").unwrap(), seq, "using a password must not create a synced change");
+    }
+
+    #[test]
+    fn draft_is_encrypted_kept_locally_and_read_once() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        assert!(v.take_draft().unwrap().is_none());
+        let seq = v.meta("seq").unwrap();
+        v.save_draft(br#"{"name":"half-typed secret"}"#).unwrap();
+        assert!(!v.meta("draft").unwrap().unwrap().contains(&hex(b"half-typed")), "stored encrypted");
+        assert_eq!(v.meta("seq").unwrap(), seq, "a draft is not a synced change");
+        drop(v);
+        let v = Vault::unlock(&t.0, PW).unwrap();
+        assert_eq!(&v.take_draft().unwrap().unwrap()[..], br#"{"name":"half-typed secret"}"#);
+        assert!(v.take_draft().unwrap().is_none());
     }
 
     #[test]
