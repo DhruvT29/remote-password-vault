@@ -28,7 +28,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  CategoryCard dco_decode_category_card(dynamic raw);
+
+  @protected
+  EntryCard dco_decode_entry_card(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<CategoryCard> dco_decode_list_category_card(dynamic raw);
+
+  @protected
+  List<EntryCard> dco_decode_list_entry_card(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -49,7 +67,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  CategoryCard sse_decode_category_card(SseDeserializer deserializer);
+
+  @protected
+  EntryCard sse_decode_entry_card(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<CategoryCard> sse_decode_list_category_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EntryCard> sse_decode_list_entry_card(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -76,10 +114,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_category_card(CategoryCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_entry_card(EntryCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_category_card(
+    List<CategoryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_entry_card(
+    List<EntryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

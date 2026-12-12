@@ -15,6 +15,8 @@ use crate::{net, Error, Result};
 
 pub const MIN_PASSWORD_CHARS: usize = 12;
 const KEEP_VERSIONS: usize = 5;
+/// How many recently used passwords the Passwords tab shows at the top.
+const RECENT: usize = 5;
 /// How many earlier revisions each record remembers, so sync can tell "older" from "edited at the same time".
 const LINEAGE: usize = 10;
 pub(crate) const KEY_FILE: &str = "vault.key";
@@ -289,6 +291,20 @@ impl Vault {
         let mut v = self.all::<Entry>(ENTRY)?;
         v.sort_by_key(|(_, e)| e.name.to_lowercase());
         Ok(v)
+    }
+
+    /// Notes that an entry was just used (its password copied). Kept on this device only, never synced,
+    /// so using a password doesn't create a change for other devices.
+    pub fn mark_used(&self, id: &str) -> Result<()> {
+        let mut ids: Vec<String> = self.recent()?.into_iter().filter(|r| r != id).collect();
+        ids.insert(0, id.into());
+        ids.truncate(RECENT);
+        self.set_meta("recent", &ids.join(","))
+    }
+
+    /// Recently used entry ids, newest first. May name entries trashed or deleted since; match them against the list.
+    pub fn recent(&self) -> Result<Vec<String>> {
+        Ok(self.meta("recent")?.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect())
     }
 
     /// Saves edits. If anything other than the favourite flag changed, the previous content
@@ -672,6 +688,21 @@ mod tests {
         let e = v.entry(&id).unwrap();
         assert!(e.favourite);
         assert_eq!(e.history[0].password, "password-6");
+    }
+
+    #[test]
+    fn recently_used_is_newest_first_without_repeats_and_capped() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        assert!(v.recent().unwrap().is_empty());
+        let ids: Vec<String> = (0..7).map(|i| v.add_entry(sample(&format!("Site {i}"))).unwrap()).collect();
+        let seq = v.meta("seq").unwrap();
+        for id in &ids {
+            v.mark_used(id).unwrap();
+        }
+        v.mark_used(&ids[3]).unwrap();
+        assert_eq!(v.recent().unwrap(), [3, 6, 5, 4, 2].map(|i| ids[i].clone()));
+        assert_eq!(v.meta("seq").unwrap(), seq, "using a password must not create a synced change");
     }
 
     #[test]

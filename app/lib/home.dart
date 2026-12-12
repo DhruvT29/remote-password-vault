@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import 'main.dart';
+import 'passwords.dart';
 import 'vault_api.dart' as rpv;
 
 /// The unlocked shell: Neon Vault's header with the auto-lock countdown and Lock.
-/// The tabs arrive from F2 on.
+/// The Images tab joins it in F5.
 class Home extends StatefulWidget {
   const Home({super.key, required this.onLock});
   final VoidCallback onLock;
@@ -40,17 +40,7 @@ class _HomeState extends State<Home> {
   }
 
   // FEATURES 25: a warning one minute before auto-lock.
-  void _warn() => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 15),
-        behavior: SnackBarBehavior.floating,
-        width: math.min(420, MediaQuery.sizeOf(context).width - 32),
-        backgroundColor: panel,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: accent.withValues(alpha: 0.35)),
-        ),
-        content: Text('THE VAULT LOCKS IN 1 MINUTE', style: mono.copyWith(color: accent, fontSize: 12, letterSpacing: 1.6)),
-      ));
+  void _warn() => toast(context, 'The vault locks in 1 minute', icon: Icons.timer_outlined, duration: const Duration(seconds: 15));
 
   @override
   Widget build(BuildContext context) {
@@ -144,11 +134,7 @@ class _HomeState extends State<Home> {
                       ],
                     ),
                   ),
-                  Expanded(
-                    child: Center(
-                      child: Text('PASSWORDS ARRIVE IN F2', style: label.copyWith(fontSize: 11, color: faint)),
-                    ),
-                  ),
+                  const Expanded(child: PasswordsPage()),
                 ],
               ),
             ),

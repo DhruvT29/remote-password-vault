@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-
 import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 import 'package:path_provider/path_provider.dart';
 
 import 'home.dart';
@@ -18,6 +18,33 @@ const panel = Color(0xFF09101B);
 const muted = Color(0xFF8A9BB2);
 const faint = Color(0xFF425168);
 const mono = TextStyle(fontFamily: 'IBM Plex Mono');
+const line = Color(0xFF16202E); // card and field borders
+
+/// The message of an error from Rust.
+String errorText(Object e) => e is AnyhowException ? e.message : '$e';
+
+/// Neon Vault's toast: small, bottom right (full width on a phone).
+void toast(BuildContext context, String text,
+    {Color color = accent, IconData icon = Icons.check_circle_outline, Duration duration = const Duration(seconds: 3)}) {
+  final width = MediaQuery.sizeOf(context).width;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      duration: duration,
+      behavior: SnackBarBehavior.floating,
+      margin: EdgeInsets.fromLTRB(width > 600 ? width - 420 : 16, 0, 16, 16),
+      backgroundColor: panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: color.withValues(alpha: 0.35)),
+      ),
+      content: Row(children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text.toUpperCase(), style: mono.copyWith(color: color, fontSize: 11, letterSpacing: 1.4))),
+      ]),
+    ));
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

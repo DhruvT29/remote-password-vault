@@ -59,7 +59,101 @@ pub fn seconds_left() -> u32 {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn device_name() -> anyhow::Result<String> {
-    with(|v| v.device_name())
+    with(|v| Ok(v.device_name()?))
+}
+
+/// What a password card shows. The password itself stays in Rust (TECH-PLAN 6).
+pub struct EntryCard {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub url: String,
+    pub category: Option<String>,
+    pub favourite: bool,
+    pub weak: bool,
+}
+
+pub struct CategoryCard {
+    pub id: String,
+    pub name: String,
+    pub colour: String,
+    /// Entries in it, outside the trash.
+    pub count: u32,
+}
+
+/// Entries outside the trash, by name; only those matching `query` (name, username, website, notes) when it isn't empty.
+// shortcut: strength is recomputed on every call; cache it per (id, modified) if search lags past a few hundred entries.
+pub fn entries(query: String) -> anyhow::Result<Vec<EntryCard>> {
+    with(|v| {
+        let found = match query.trim() {
+            "" => v.entries()?.into_iter().filter(|(_, e)| e.trashed.is_none()).collect(),
+            q => v.search(q)?,
+        };
+        Ok(found
+            .into_iter()
+            .map(|(id, e)| EntryCard {
+                id,
+                name: e.name.clone(),
+                username: e.username.clone(),
+                url: e.url.clone(),
+                category: e.category.clone(),
+                favourite: e.favourite,
+                weak: !rpv_core::is_strong(&e.password),
+            })
+            .collect())
+    })
+}
+
+/// Password categories in their saved order, with how many entries each holds.
+pub fn categories() -> anyhow::Result<Vec<CategoryCard>> {
+    with(|v| {
+        let live: Vec<_> = v.entries()?.into_iter().filter(|(_, e)| e.trashed.is_none()).collect();
+        Ok(v.categories()?
+            .into_iter()
+            .map(|(id, c)| CategoryCard {
+                count: live.iter().filter(|(_, e)| e.category.as_deref() == Some(id.as_str())).count() as u32,
+                name: c.name.clone(),
+                colour: c.colour.clone(),
+                id,
+            })
+            .collect())
+    })
+}
+
+/// Recently used entry ids, newest first (this device only).
+pub fn recent() -> anyhow::Result<Vec<String>> {
+    with(|v| Ok(v.recent()?))
+}
+
+pub fn set_favourite(id: String, favourite: bool) -> anyhow::Result<()> {
+    with(|v| {
+        let mut e = v.entry(&id)?;
+        e.favourite = favourite;
+        Ok(v.update_entry(&id, e)?)
+    })
+}
+
+/// Copies an entry's password and notes the use. On Windows it's written here, kept out of clipboard
+/// history and the cloud clipboard, and None comes back. Elsewhere the password comes back for Flutter to copy.
+pub fn copy_password(id: String) -> anyhow::Result<Option<String>> {
+    with(|v| {
+        let e = v.entry(&id)?;
+        v.mark_used(&id)?;
+        #[cfg(windows)]
+        {
+            crate::clipboard::copy_private(&e.password)?;
+            Ok(None)
+        }
+        #[cfg(not(windows))]
+        Ok(Some(e.password.clone()))
+    })
+}
+
+/// Empties the clipboard if it still holds the password copied here last. Windows only; Flutter does it elsewhere.
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_clipboard() {
+    #[cfg(windows)]
+    crate::clipboard::clear_if_ours();
 }
 
 fn open(vault: Vault) {
@@ -84,10 +178,10 @@ fn session() -> MutexGuard<'static, Option<Session>> {
     s
 }
 
-fn with<T>(f: impl FnOnce(&Vault) -> rpv_core::Result<T>) -> anyhow::Result<T> {
+fn with<T>(f: impl FnOnce(&Vault) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let s = session();
     let s = s.as_ref().ok_or_else(|| anyhow::anyhow!("the vault is locked"))?;
-    Ok(f(&s.vault)?)
+    f(&s.vault)
 }
 
 #[cfg(test)]
@@ -112,6 +206,27 @@ mod tests {
         assert_eq!(unlock(d.clone(), "wrong password!!".into()).unwrap_err().to_string(), "wrong password");
 
         unlock(d.clone(), pw).unwrap();
+        // Cards: weak flag, category counts, search, favourites, recently used.
+        let (work, gh, bank) = with(|v| {
+            let work = v.add_category("Work", "#00ff88")?;
+            let mut e = rpv_core::Entry::default();
+            (e.name, e.username, e.password, e.category) = ("GitHub".into(), "me@work".into(), "x7#Lq9!vR2@mZ4$w".into(), Some(work.clone()));
+            let gh = v.add_entry(e)?;
+            let mut e = rpv_core::Entry::default();
+            (e.name, e.password) = ("Bank".into(), "password1".into());
+            Ok((work, gh, v.add_entry(e)?))
+        })
+        .unwrap();
+        let all = entries(String::new()).unwrap();
+        assert_eq!(all.iter().map(|c| (c.name.as_str(), c.weak)).collect::<Vec<_>>(), [("Bank", true), ("GitHub", false)]);
+        assert_eq!(entries("WORK".into()).unwrap().iter().map(|c| c.id.clone()).collect::<Vec<_>>(), [gh.clone()]);
+        let cats = categories().unwrap();
+        assert_eq!((cats[0].id.as_str(), cats[0].count), (work.as_str(), 1));
+        set_favourite(bank.clone(), true).unwrap();
+        assert!(entries(String::new()).unwrap().iter().any(|c| c.id == bank && c.favourite));
+        with(|v| Ok(v.mark_used(&gh)?)).unwrap();
+        assert_eq!(recent().unwrap(), [gh]);
+
         SESSION.lock().unwrap().as_mut().unwrap().deadline = SystemTime::now(); // time's up
         assert!(device_name().is_err());
         assert!(SESSION.lock().unwrap().is_none(), "expired session must be dropped, wiping the keys");

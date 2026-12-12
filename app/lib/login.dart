@@ -4,7 +4,6 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 
 import 'main.dart';
 import 'vault_api.dart' as rpv;
@@ -90,7 +89,7 @@ class _LoginState extends State<Login> with TickerProviderStateMixin {
         _busy = false;
         if (widget.setup) _step = _Step.name;
       });
-      _fail(e is AnyhowException ? e.message : '$e');
+      _fail(errorText(e));
     }
   }
 
