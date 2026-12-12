@@ -5,6 +5,10 @@ vault.key
 vault.db*
 .secure_vault.enc
 .env
+rpv-dev-vault/
+
+# Build output
+target/
 
 # Documentation stays local, except README files
 *.md
