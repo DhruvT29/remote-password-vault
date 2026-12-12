@@ -43,6 +43,11 @@ class _HomeState extends State<Home> {
     super.initState();
     allowScreenCapture(false);
     vaultChanged.addListener(_rebuild);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      backupAfterUnlock(context); // team A, F9
+      syncAfterUnlock(context); // team B, F8
+    });
     // Rust holds the deadline; this only shows it, and returns to the login once Rust has locked.
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = rpv.secondsLeft();
@@ -62,6 +67,7 @@ class _HomeState extends State<Home> {
     _tick.cancel();
     _lifecycle.dispose();
     vaultChanged.removeListener(_rebuild);
+    syncOnLock();
     allowScreenCapture(false);
     super.dispose();
   }

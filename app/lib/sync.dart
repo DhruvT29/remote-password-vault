@@ -14,3 +14,9 @@ class SyncPageState extends State<SyncPage> {
   @override
   Widget build(BuildContext context) => const ComingSoon('Sync arrives in F8');
 }
+
+/// Called by Home once after each unlock: GitHub sync at unlock and Wi-Fi sync start here (FEATURES 11).
+Future<void> syncAfterUnlock(BuildContext context) async {}
+
+/// Called by Home when the vault locks: stop anything syncAfterUnlock started.
+void syncOnLock() {}

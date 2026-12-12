@@ -22,6 +22,10 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Bridge tests share the one global session: every test that opens a vault holds this first.
+#[cfg(test)]
+pub(crate) static TEST_SERIAL: Mutex<()> = Mutex::new(());
+
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
@@ -138,6 +142,7 @@ mod tests {
 
     #[test]
     fn session_locks_on_request_and_at_the_deadline() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("rpv-bridge-{}", std::process::id()));
         let d = dir.to_string_lossy().to_string();
         let pw = "correct horse battery".to_string();
