@@ -1,0 +1,19 @@
+[package]
+name = "rust_lib_remote_password_vault"
+version = "0.1.0"
+edition = "2021"  # the generated bindings target 2021
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+rpv-core = { path = "../../core/rpv-core" }
+anyhow = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+# Argon2 is painfully slow unoptimised; debug app builds stay quick to unlock.
+[profile.dev.package."*"]
+opt-level = 3
