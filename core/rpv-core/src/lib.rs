@@ -1,14 +1,27 @@
 //! Remote Password Vault core: encryption, storage and the vault API shared by every app.
 
+mod backup;
 mod crypto;
+mod files;
 mod generator;
 mod import;
+mod link;
+mod net;
+mod remote;
+mod sync;
 mod vault;
+mod wifi;
+mod wire;
 
+pub use backup::RestoreItem;
 pub use crypto::KdfParams;
+pub use files::{Image, MAX_FILE_BYTES};
 pub use generator::{generate, is_strong, strength};
 pub use import::import_vault_py;
-pub use vault::{Category, Entry, Snapshot, Vault, MIN_PASSWORD_CHARS};
+pub use link::{link_invite_receiver, link_join, link_receive, LinkInvite};
+pub use sync::{Conflict, SyncReport};
+pub use vault::{Category, DeviceInfo, Entry, Snapshot, Vault, MIN_PASSWORD_CHARS};
+pub use wifi::{wifi_listener, WifiAdvert};
 
 #[cfg(test)]
 mod testutil {
@@ -38,6 +51,8 @@ pub enum Error {
     Invalid(String),
     NotFound,
     Exists,
+    /// Another device or GitHub couldn't be reached, or refused.
+    Network(String),
     Io(std::io::Error),
     Db(rusqlite::Error),
     Json(serde_json::Error),
@@ -52,6 +67,7 @@ impl std::fmt::Display for Error {
             Error::Invalid(m) => write!(f, "{m}"),
             Error::NotFound => write!(f, "not found"),
             Error::Exists => write!(f, "a vault already exists here"),
+            Error::Network(m) => write!(f, "{m}"),
             Error::Io(e) => write!(f, "file error: {e}"),
             Error::Db(e) => write!(f, "database error: {e}"),
             Error::Json(e) => write!(f, "data error: {e}"),
