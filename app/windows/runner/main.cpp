@@ -31,8 +31,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
-  // FEATURES: screenshots are always blocked on the Passwords tab; captures show this window black.
-  // shortcut: whole window for now; per tab once the Images tab (screenshots allowed) arrives in F5.
+  // Screenshots are blocked from the start; the Images tab allows them (lib/screen_capture.dart).
   ::SetWindowDisplayAffinity(window.GetHandle(), WDA_EXCLUDEFROMCAPTURE);
 
   ::MSG msg;

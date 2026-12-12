@@ -1,5 +1,6 @@
 //! What Flutter calls. Holds the one open vault and its auto-lock deadline (TECH-PLAN 6).
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -10,11 +11,16 @@ const AUTO_LOCK: Duration = Duration::from_secs(15 * 60);
 
 struct Session {
     vault: Vault,
+    generation: u64,
     // Wall clock, not Instant: Android's monotonic clock stops in deep sleep, which would stretch the 15 minutes.
     deadline: SystemTime,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// The deadline in Unix milliseconds (0: locked), readable without SESSION, so the countdown and
+/// Lock never wait behind a long call such as a sync that holds the vault.
+static DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
@@ -42,19 +48,31 @@ pub fn unlock(dir: String, password: String) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Drops the vault, which wipes its keys.
+/// Drops the vault, which wipes its keys. Never blocks: if a long call holds the vault, it's
+/// dropped as soon as that call ends (and no new call can start, the deadline being 0).
 #[flutter_rust_bridge::frb(sync)]
 pub fn lock() {
-    *session() = None;
+    DEADLINE_MS.store(0, Ordering::SeqCst);
+    drop_session(GENERATION.load(Ordering::SeqCst));
 }
 
 /// Seconds until auto-lock, rounded up. 0 means locked: the keys are already gone.
 #[flutter_rust_bridge::frb(sync)]
 pub fn seconds_left() -> u32 {
-    session()
-        .as_ref()
-        .and_then(|s| s.deadline.duration_since(SystemTime::now()).ok())
-        .map_or(0, |d| d.as_millis().div_ceil(1000) as u32)
+    let left = DEADLINE_MS.load(Ordering::SeqCst).saturating_sub(now_ms());
+    if left == 0 {
+        lock();
+    }
+    left.div_ceil(1000) as u32
+}
+
+/// Windows: allows or blocks screen captures of the app window. Android does this in MainActivity.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_screen_capture_allowed(allowed: bool) {
+    #[cfg(windows)]
+    crate::screen::set_capture_allowed(allowed);
+    #[cfg(not(windows))]
+    let _ = allowed;
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -63,7 +81,30 @@ pub fn device_name() -> anyhow::Result<String> {
 }
 
 fn open(vault: Vault) {
-    *session() = Some(Session { vault, deadline: SystemTime::now() + auto_lock() });
+    let deadline = SystemTime::now() + auto_lock();
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    *session() = Some(Session { vault, generation, deadline });
+    DEADLINE_MS.store(deadline.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), Ordering::SeqCst);
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Drops session `generation` now, or once the call holding it finishes; never a newer one.
+fn drop_session(generation: u64) {
+    let drop_if_same = move |s: &mut Option<Session>| {
+        if s.as_ref().is_some_and(|s| s.generation == generation) {
+            *s = None;
+        }
+    };
+    match SESSION.try_lock() {
+        Ok(mut s) => drop_if_same(&mut s),
+        Err(std::sync::TryLockError::Poisoned(e)) => drop_if_same(&mut e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            std::thread::spawn(move || drop_if_same(&mut SESSION.lock().unwrap_or_else(|e| e.into_inner())));
+        }
+    }
 }
 
 fn auto_lock() -> Duration {
@@ -78,7 +119,7 @@ fn auto_lock() -> Duration {
 /// The open session, wiped first if its time is up, so no call can outlive the deadline.
 fn session() -> MutexGuard<'static, Option<Session>> {
     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-    if s.as_ref().is_some_and(|s| s.deadline <= SystemTime::now()) {
+    if s.as_ref().is_some_and(|s| s.deadline <= SystemTime::now()) || DEADLINE_MS.load(Ordering::SeqCst) == 0 {
         *s = None;
     }
     s
@@ -112,7 +153,7 @@ mod tests {
         assert!(device_name().is_err());
         assert_eq!(unlock(d.clone(), "wrong password!!".into()).unwrap_err().to_string(), "wrong password");
 
-        unlock(d.clone(), pw).unwrap();
+        unlock(d.clone(), pw.clone()).unwrap();
         // Cards: weak flag, category counts, search, favourites, recently used.
         let (work, gh, bank) = with(|v| {
             let work = v.add_category("Work", "#00ff88")?;
@@ -148,8 +189,8 @@ mod tests {
         update_entry(mail.clone(), input("Mail renamed", None)).unwrap();
         assert_eq!(reveal_password(mail.clone()).unwrap(), "first-Pa55word!", "None keeps the password");
         update_entry(mail.clone(), input("Mail renamed", Some("second-Pa55word!"))).unwrap();
-        let d = entry_details(mail.clone()).unwrap();
-        assert_eq!((d.name.as_str(), d.username.as_str(), d.versions.len()), ("Mail renamed", "me@home", 2));
+        let det = entry_details(mail.clone()).unwrap();
+        assert_eq!((det.name.as_str(), det.username.as_str(), det.versions.len()), ("Mail renamed", "me@home", 2));
         assert_eq!(version_password(mail.clone(), 0).unwrap(), "first-Pa55word!");
         assert!(update_entry(mail.clone(), input("Mail", Some(""))).is_err());
         trash_entry(mail.clone()).unwrap();
@@ -162,7 +203,26 @@ mod tests {
         assert!(generated.len() == 24 && generated.chars().all(|c| c.is_ascii_alphanumeric()));
         assert!(password_strength(generated) >= 3 && password_strength("password".into()) < 3);
 
+        // Lock never waits behind a long call; the keys go as soon as that call ends.
+        let busy = std::thread::spawn(|| {
+            with(|_| {
+                std::thread::sleep(Duration::from_millis(400));
+                Ok(())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let started = std::time::Instant::now();
+        lock();
+        assert!(started.elapsed() < Duration::from_millis(100), "lock blocked");
+        assert_eq!(seconds_left(), 0);
+        busy.join().unwrap().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(SESSION.lock().unwrap().is_none());
+        unlock(d.clone(), pw).unwrap();
+
         SESSION.lock().unwrap().as_mut().unwrap().deadline = SystemTime::now(); // time's up
+        DEADLINE_MS.store(now_ms(), Ordering::SeqCst);
+        assert_eq!(seconds_left(), 0);
         assert!(device_name().is_err());
         assert!(SESSION.lock().unwrap().is_none(), "expired session must be dropped, wiping the keys");
 

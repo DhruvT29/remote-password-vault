@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `auto_lock`, `open`, `session`, `with`
+// These functions are ignored because they are not marked as `pub`: `auto_lock`, `drop_session`, `now_ms`, `open`, `session`, `with`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Session`
 
 bool vaultExists({required String dir}) =>
@@ -28,10 +28,15 @@ Future<void> createVault({
 Future<void> unlock({required String dir, required String password}) =>
     RustLib.instance.api.crateApiVaultUnlock(dir: dir, password: password);
 
-/// Drops the vault, which wipes its keys.
+/// Drops the vault, which wipes its keys. Never blocks: if a long call holds the vault, it's
+/// dropped as soon as that call ends (and no new call can start, the deadline being 0).
 void lock() => RustLib.instance.api.crateApiVaultLock();
 
 /// Seconds until auto-lock, rounded up. 0 means locked: the keys are already gone.
 int secondsLeft() => RustLib.instance.api.crateApiVaultSecondsLeft();
+
+/// Windows: allows or blocks screen captures of the app window. Android does this in MainActivity.
+void setScreenCaptureAllowed({required bool allowed}) =>
+    RustLib.instance.api.crateApiVaultSetScreenCaptureAllowed(allowed: allowed);
 
 String deviceName() => RustLib.instance.api.crateApiVaultDeviceName();

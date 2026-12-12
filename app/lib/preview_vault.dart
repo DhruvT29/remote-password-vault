@@ -1,5 +1,5 @@
 // Web preview only. The vault core (Rust, SQLite) can't run in a browser, so web builds use this
-// stand-in with the same calls as src/rust/api/*.dart. It keeps one pretend vault in memory
+// stand-in with the same calls as src/rust/api/vault.dart and passwords.dart (other modules: preview_*.dart). It keeps one pretend vault in memory
 // until the tab reloads, and nothing is encrypted or saved: never use the web build for real data.
 import 'dart:math';
 
@@ -84,13 +84,15 @@ Future<void> unlock({required String dir, required String password}) async {
 
 void lock() => _deadline = null;
 
+void setScreenCaptureAllowed({required bool allowed}) {}
+
 int secondsLeft() {
   final ms = _deadline?.difference(DateTime.now()).inMilliseconds ?? 0;
   if (ms <= 0) _deadline = null;
   return ms <= 0 ? 0 : (ms / 1000).ceil();
 }
 
-String deviceName() => _open(() => _device!);
+String deviceName() => previewOpen(() => _device!);
 
 EntryCard _card(String id, _Entry e) => EntryCard(
       id: id,
@@ -102,7 +104,7 @@ EntryCard _card(String id, _Entry e) => EntryCard(
       weak: passwordStrength(password: e.password) < 3,
     );
 
-Future<List<EntryCard>> entries({required String query}) async => _open(() {
+Future<List<EntryCard>> entries({required String query}) async => previewOpen(() {
       final q = query.trim().toLowerCase();
       return [
         for (final MapEntry(key: id, value: e) in _entries.entries)
@@ -110,7 +112,7 @@ Future<List<EntryCard>> entries({required String query}) async => _open(() {
       ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     });
 
-Future<List<CategoryCard>> categories() async => _open(() => [
+Future<List<CategoryCard>> categories() async => previewOpen(() => [
       for (final (id, name, colour) in _categories)
         CategoryCard(
           id: id,
@@ -120,12 +122,12 @@ Future<List<CategoryCard>> categories() async => _open(() => [
         ),
     ]);
 
-Future<List<String>> recent() async => _open(() => List.of(_recent));
+Future<List<String>> recent() async => previewOpen(() => List.of(_recent));
 
 Future<void> setFavourite({required String id, required bool favourite}) async =>
-    _open(() => _entries[id]!.favourite = favourite);
+    previewOpen(() => _entries[id]!.favourite = favourite);
 
-Future<String?> copyPassword({required String id}) async => _open(() {
+Future<String?> copyPassword({required String id}) async => previewOpen(() {
       _recent
         ..remove(id)
         ..insert(0, id);
@@ -135,7 +137,7 @@ Future<String?> copyPassword({required String id}) async => _open(() {
 
 void clearClipboard() {}
 
-Future<EntryDetails> entryDetails({required String id}) async => _open(() {
+Future<EntryDetails> entryDetails({required String id}) async => previewOpen(() {
       final e = _entries[id]!;
       return EntryDetails(
         id: id,
@@ -152,12 +154,12 @@ Future<EntryDetails> entryDetails({required String id}) async => _open(() {
       );
     });
 
-Future<String> revealPassword({required String id}) async => _open(() => _entries[id]!.password);
+Future<String> revealPassword({required String id}) async => previewOpen(() => _entries[id]!.password);
 
 Future<String> versionPassword({required String id, required int index}) async =>
-    _open(() => _entries[id]!.history[index].$2);
+    previewOpen(() => _entries[id]!.history[index].$2);
 
-Future<String> addEntry({required EntryInput input}) async => _open(() {
+Future<String> addEntry({required EntryInput input}) async => previewOpen(() {
       if ((input.password ?? '').isEmpty) throw AnyhowException("the password can't be empty");
       _checkName(input.name);
       final id = 'e${_entries.length + 1}';
@@ -168,7 +170,7 @@ Future<String> addEntry({required EntryInput input}) async => _open(() {
       return id;
     });
 
-Future<void> updateEntry({required String id, required EntryInput input}) async => _open(() {
+Future<void> updateEntry({required String id, required EntryInput input}) async => previewOpen(() {
       if (input.password == '') throw AnyhowException("the password can't be empty");
       _checkName(input.name);
       final e = _entries[id]!;
@@ -188,7 +190,7 @@ Future<void> updateEntry({required String id, required EntryInput input}) async 
         ..modified = _now();
     });
 
-Future<void> trashEntry({required String id}) async => _open(() => _entries[id]!.trashed = true);
+Future<void> trashEntry({required String id}) async => previewOpen(() => _entries[id]!.trashed = true);
 
 String generatePassword({required int length, required bool symbols}) {
   const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -197,9 +199,9 @@ String generatePassword({required int length, required bool symbols}) {
   return String.fromCharCodes([for (var i = 0; i < length; i++) chars.codeUnitAt(r.nextInt(chars.length))]);
 }
 
-Future<void> saveDraft({required String data}) async => _open(() => _draft = data);
+Future<void> saveDraft({required String data}) async => previewOpen(() => _draft = data);
 
-Future<String?> takeDraft() async => _open(() {
+Future<String?> takeDraft() async => previewOpen(() {
       final d = _draft;
       _draft = null;
       return d;
@@ -209,4 +211,5 @@ void _checkName(String name) {
   if (name.trim().isEmpty) throw AnyhowException('an entry needs a name');
 }
 
-T _open<T>(T Function() f) => secondsLeft() > 0 ? f() : throw AnyhowException('the vault is locked');
+/// Runs `f` if the pretend vault is unlocked, like Rust's `with`. Other preview_*.dart files use it too.
+T previewOpen<T>(T Function() f) => secondsLeft() > 0 ? f() : throw AnyhowException('the vault is locked');

@@ -75,3 +75,16 @@ class Pill extends StatelessWidget {
         child: Text(text.toUpperCase(), style: mono.copyWith(fontSize: 8, letterSpacing: 1.2, color: colour)),
       );
 }
+
+/// Bumped by any page or dialog that changes vault data (restore, import, sync...); Home rebuilds the open page.
+final vaultChanged = ValueNotifier<int>(0);
+void notifyVaultChanged() => vaultChanged.value++;
+
+/// Placeholder for a page that isn't built yet.
+class ComingSoon extends StatelessWidget {
+  const ComingSoon(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Center(child: Text(text.toUpperCase(), style: label.copyWith(fontSize: 11)));
+}
