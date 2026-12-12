@@ -1,0 +1,12 @@
+# Vault data must never be committed
+*.rpvbak
+*.rpvsync
+vault.key
+vault.db*
+.secure_vault.enc
+.env
+
+# Documentation stays local, except README files
+*.md
+!README.md
+docs/
