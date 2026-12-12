@@ -184,10 +184,14 @@ impl Vault {
 
     // ---- entries ----
 
+    /// Dates left at 0 become now (imports pass their original dates).
     pub fn add_entry(&self, mut e: Entry) -> Result<String> {
         check_name(&e.name, "an entry")?;
-        let now = now_secs();
-        (e.created, e.modified, e.trashed) = (now, now, None);
+        if e.created == 0 {
+            e.created = now_secs();
+        }
+        e.modified = e.modified.max(e.created);
+        e.trashed = None;
         e.history.clear();
         let id = hex(&crypto::random::<16>());
         self.put(&id, ENTRY, None, Some(&e))?;
@@ -388,20 +392,8 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::testutil::{temp, FAST, PW};
 
-    const FAST: KdfParams = KdfParams { m_kib: 64, t: 1, p: 1 };
-    const PW: &str = "correct horse battery";
-
-    struct Temp(PathBuf);
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    fn temp() -> Temp {
-        Temp(std::env::temp_dir().join(format!("rpv-test-{}", hex(&crypto::random::<8>()))))
-    }
     fn sample(name: &str) -> Entry {
         let mut e = Entry::default();
         e.name = name.into();

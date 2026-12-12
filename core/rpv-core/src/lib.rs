@@ -2,11 +2,32 @@
 
 mod crypto;
 mod generator;
+mod import;
 mod vault;
 
 pub use crypto::KdfParams;
 pub use generator::{generate, is_strong, strength};
+pub use import::import_vault_py;
 pub use vault::{Category, Entry, Snapshot, Vault, MIN_PASSWORD_CHARS};
+
+#[cfg(test)]
+mod testutil {
+    use std::path::PathBuf;
+
+    pub const FAST: crate::KdfParams = crate::KdfParams { m_kib: 64, t: 1, p: 1 };
+    pub const PW: &str = "correct horse battery";
+
+    /// A temporary folder, removed when dropped.
+    pub struct Temp(pub PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    pub fn temp() -> Temp {
+        Temp(std::env::temp_dir().join(format!("rpv-test-{}", crate::crypto::hex(&crate::crypto::random::<8>()))))
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {

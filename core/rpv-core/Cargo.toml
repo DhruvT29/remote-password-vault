@@ -4,11 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# shortcut: RustCrypto pinned to the previous majors (aes-gcm 0.11, argon2 0.6, hkdf 0.13 are out); upgrade all four together in one change.
+# shortcut: RustCrypto crates pinned to the previous majors (aes-gcm 0.11, argon2 0.6, hkdf 0.13 are out); upgrade them all together in one change.
 aes-gcm = "0.10"
 argon2 = { version = "0.5", features = ["zeroize"] }
 hkdf = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
+chrono = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
