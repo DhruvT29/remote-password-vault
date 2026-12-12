@@ -6,7 +6,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::{Local, TimeZone};
-use rpv_core::{generate, strength, Category, Entry, Error, Vault};
+use rpv_core::{generate, import_vault_py, strength, Category, Entry, Error, Vault};
 
 const HELP: &str = "\
 Entries (use the first characters of an id, as shown by list):
@@ -31,7 +31,8 @@ Categories:
 Other:
   gen [length] [nosymbols]   generate a password (default 20 with symbols)
   stats                 dashboard numbers
-  lock                  lock and go back to the password prompt
+  import [file]         import from vault.py (default: .secure_vault.enc in your home folder)
+  lock                 lock and go back to the password prompt
   quit";
 
 fn main() {
@@ -131,6 +132,7 @@ fn session(v: &Vault) -> bool {
             "cat-del" => find_cat(v, arg).and_then(|(id, _)| v.delete_category(&id)).map(|_| println!("Category deleted; its entries are now uncategorised.")),
             "gen" => gen_password(arg),
             "stats" => stats(v),
+            "import" => import(v, arg),
             "lock" => return true,
             "quit" | "exit" => return false,
             _ => {
@@ -292,6 +294,28 @@ fn stats(v: &Vault) -> rpv_core::Result<()> {
     println!("Favourites:         {}", active.iter().filter(|(_, e)| e.favourite).count());
     println!("In the trash:       {}", all.len() - active.len());
     Ok(())
+}
+
+fn import(v: &Vault, arg: &str) -> rpv_core::Result<()> {
+    let file = if arg.is_empty() {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+        PathBuf::from(home).join(".secure_vault.enc")
+    } else {
+        PathBuf::from(arg)
+    };
+    if !file.exists() {
+        return Err(Error::Invalid(format!("no file at {}", file.display())));
+    }
+    let pw = secret("vault.py master password: ").unwrap_or_default();
+    println!("Reading {} (PBKDF2, 600,000 rounds)...", file.display());
+    match import_vault_py(v, &file, &pw) {
+        Ok((n, skipped)) => {
+            println!("Imported {n} entr{}; {skipped} already here, skipped.", if n == 1 { "y" } else { "ies" });
+            Ok(())
+        }
+        Err(Error::WrongPassword) => Err(Error::Invalid("wrong password for that vault.py file".into())),
+        Err(e) => Err(e),
+    }
 }
 
 // ---- helpers ----
