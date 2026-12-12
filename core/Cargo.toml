@@ -1,0 +1,7 @@
+[workspace]
+members = ["rpv-core", "rpv-cli"]
+resolver = "3"
+
+# Argon2 and AES are painfully slow unoptimised; this keeps debug builds and tests quick.
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,9 @@
+[package]
+name = "rpv-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rpv-core = { path = "../rpv-core" }
+rpassword = "7.5"
+chrono = "0.4"
