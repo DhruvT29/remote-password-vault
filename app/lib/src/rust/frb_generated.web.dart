@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/images.dart';
 import 'api/passwords.dart';
 import 'api/vault.dart';
 import 'dart:async';
@@ -49,6 +50,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  ImageCard dco_decode_image_card(dynamic raw);
+
+  @protected
+  ImageCategoryCard dco_decode_image_category_card(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -56,6 +63,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryCard> dco_decode_list_entry_card(dynamic raw);
+
+  @protected
+  List<ImageCard> dco_decode_list_image_card(dynamic raw);
+
+  @protected
+  List<ImageCategoryCard> dco_decode_list_image_category_card(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -106,6 +122,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  ImageCard sse_decode_image_card(SseDeserializer deserializer);
+
+  @protected
+  ImageCategoryCard sse_decode_image_category_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -115,6 +139,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryCard> sse_decode_list_entry_card(SseDeserializer deserializer);
+
+  @protected
+  List<ImageCard> sse_decode_list_image_card(SseDeserializer deserializer);
+
+  @protected
+  List<ImageCategoryCard> sse_decode_list_image_category_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -174,6 +209,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_image_card(ImageCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_image_category_card(
+    ImageCategoryCard self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -187,6 +231,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<EntryCard> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_image_card(
+    List<ImageCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_image_category_card(
+    List<ImageCategoryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
