@@ -108,6 +108,9 @@ int secondsLeft() {
 
 String deviceName() => previewOpen(() => _device!);
 
+// For preview_devices.dart: a rename there shows in Home's header, like the real core.
+void previewSetDeviceName(String name) => _device = name;
+
 EntryCard _card(String id, _Entry e) => EntryCard(
       id: id,
       name: e.name,
@@ -306,6 +309,20 @@ Future<String?> takeDraft() async => previewOpen(() {
 
 void _checkName(String name) {
   if (name.trim().isEmpty) throw AnyhowException('an entry needs a name');
+}
+
+/// For preview_sync.dart (the conflict picker): an entry's fields, and a way to overwrite them with the version kept.
+({String name, String username, String url, String notes, String password, int modified}) previewEntryFields(String id) {
+  final e = _entries[id]!;
+  return (name: e.name, username: e.username, url: e.url, notes: e.notes, password: e.password, modified: e.modified);
+}
+
+void previewSetEntryFields(String id, {required String username, required String notes, required String password, required int modified}) {
+  _entries[id]!
+    ..username = username
+    ..notes = notes
+    ..password = password
+    ..modified = modified;
 }
 
 /// Runs `f` if the pretend vault is unlocked, like Rust's `with`. Other preview_*.dart files use it too.

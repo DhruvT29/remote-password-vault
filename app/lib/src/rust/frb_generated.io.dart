@@ -4,10 +4,14 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/backup.dart';
+import 'api/devices.dart';
+import 'api/images.dart';
 import 'api/passwords.dart';
 import 'api/settings.dart';
+import 'api/sync.dart';
 import 'api/trash.dart';
 import 'api/vault.dart';
+import 'api/wifi.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -24,6 +28,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  FutureOr<bool> Function(String)
+  dco_decode_DartFn_Inputs_String_Output_bool_AnyhowException(dynamic raw);
+
+  @protected
+  Object dco_decode_DartOpaque(dynamic raw);
+
+  @protected
+  RustStreamSink<SyncResult> dco_decode_StreamSink_sync_result_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -44,6 +58,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CategoryCard dco_decode_category_card(dynamic raw);
 
   @protected
+  ConflictCard dco_decode_conflict_card(dynamic raw);
+
+  @protected
+  ConflictSide dco_decode_conflict_side(dynamic raw);
+
+  @protected
+  DeviceCard dco_decode_device_card(dynamic raw);
+
+  @protected
   EntryCard dco_decode_entry_card(dynamic raw);
 
   @protected
@@ -56,7 +79,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  ImageCard dco_decode_image_card(dynamic raw);
+
+  @protected
+  ImageCategoryCard dco_decode_image_category_card(dynamic raw);
+
+  @protected
   ImportResult dco_decode_import_result(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_isize(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -68,7 +100,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CategoryCard> dco_decode_list_category_card(dynamic raw);
 
   @protected
+  List<ConflictCard> dco_decode_list_conflict_card(dynamic raw);
+
+  @protected
+  List<DeviceCard> dco_decode_list_device_card(dynamic raw);
+
+  @protected
   List<EntryCard> dco_decode_list_entry_card(dynamic raw);
+
+  @protected
+  List<ImageCard> dco_decode_list_image_card(dynamic raw);
+
+  @protected
+  List<ImageCategoryCard> dco_decode_list_image_category_card(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -86,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  SyncResult dco_decode_sync_result(dynamic raw);
+
+  @protected
   TrashItem dco_decode_trash_item(dynamic raw);
 
   @protected
@@ -98,10 +148,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
   Version dco_decode_version(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  Object sse_decode_DartOpaque(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<SyncResult> sse_decode_StreamSink_sync_result_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -122,6 +183,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CategoryCard sse_decode_category_card(SseDeserializer deserializer);
 
   @protected
+  ConflictCard sse_decode_conflict_card(SseDeserializer deserializer);
+
+  @protected
+  ConflictSide sse_decode_conflict_side(SseDeserializer deserializer);
+
+  @protected
+  DeviceCard sse_decode_device_card(SseDeserializer deserializer);
+
+  @protected
   EntryCard sse_decode_entry_card(SseDeserializer deserializer);
 
   @protected
@@ -134,7 +204,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  ImageCard sse_decode_image_card(SseDeserializer deserializer);
+
+  @protected
+  ImageCategoryCard sse_decode_image_category_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImportResult sse_decode_import_result(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -148,7 +229,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ConflictCard> sse_decode_list_conflict_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DeviceCard> sse_decode_list_device_card(SseDeserializer deserializer);
+
+  @protected
   List<EntryCard> sse_decode_list_entry_card(SseDeserializer deserializer);
+
+  @protected
+  List<ImageCard> sse_decode_list_image_card(SseDeserializer deserializer);
+
+  @protected
+  List<ImageCategoryCard> sse_decode_list_image_category_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -166,6 +266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  SyncResult sse_decode_sync_result(SseDeserializer deserializer);
+
+  @protected
   TrashItem sse_decode_trash_item(SseDeserializer deserializer);
 
   @protected
@@ -178,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
   Version sse_decode_version(SseDeserializer deserializer);
 
   @protected
@@ -186,6 +292,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs_String_Output_bool_AnyhowException(
+    FutureOr<bool> Function(String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartOpaque(Object self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_sync_result_Sse(
+    RustStreamSink<SyncResult> self,
     SseSerializer serializer,
   );
 
@@ -214,6 +335,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_category_card(CategoryCard self, SseSerializer serializer);
 
   @protected
+  void sse_encode_conflict_card(ConflictCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conflict_side(ConflictSide self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_device_card(DeviceCard self, SseSerializer serializer);
+
+  @protected
   void sse_encode_entry_card(EntryCard self, SseSerializer serializer);
 
   @protected
@@ -226,7 +356,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_image_card(ImageCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_image_category_card(
+    ImageCategoryCard self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_result(ImportResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -244,10 +386,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_conflict_card(
+    List<ConflictCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_device_card(
+    List<DeviceCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_entry_card(
     List<EntryCard> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_image_card(
+    List<ImageCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_image_category_card(
+    List<ImageCategoryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -274,6 +443,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_sync_result(SyncResult self, SseSerializer serializer);
+
+  @protected
   void sse_encode_trash_item(TrashItem self, SseSerializer serializer);
 
   @protected
@@ -284,6 +456,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_version(Version self, SseSerializer serializer);

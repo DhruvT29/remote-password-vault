@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'devices.dart';
 import 'ui.dart';
 import 'vault_api.dart' as rpv;
 
@@ -91,6 +92,14 @@ class _LoginState extends State<Login> with TickerProviderStateMixin {
       });
       _fail(errorText(e));
     }
+  }
+
+  /// First setup: copy an existing vault from a linked device instead of making a new one (FEATURES 12).
+  Future<void> _link() async {
+    final linked = await showLinkToExistingVault(context, widget.dir);
+    if (!mounted) return;
+    if (linked) return _open(Future.value()); // the vault is already open in Rust; this is the unlock pulse
+    if (!_phone) _focus.requestFocus();
   }
 
   void _fail(String message) {
@@ -187,6 +196,15 @@ class _LoginState extends State<Login> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            if (widget.setup && _step == _Step.name && !_busy)
+              Positioned(
+                bottom: 32,
+                child: TextButton(
+                  onPressed: _link,
+                  style: TextButton.styleFrom(foregroundColor: muted),
+                  child: Text('LINK TO AN EXISTING VAULT', style: mono.copyWith(fontSize: 11, letterSpacing: 1.65)),
+                ),
+              ),
           ],
           ),
         ),

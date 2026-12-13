@@ -16,6 +16,13 @@ struct Session {
     deadline: SystemTime,
 }
 
+/// Whichever way a session ends (Lock, auto-lock, a new unlock), changes not yet uploaded go to GitHub (TECH-PLAN 7).
+impl Drop for Session {
+    fn drop(&mut self) {
+        super::sync::upload_on_lock(&self.vault);
+    }
+}
+
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// The deadline in Unix milliseconds (0: locked), readable without SESSION, so the countdown and
 /// Lock never wait behind a long call such as a sync that holds the vault.
@@ -84,7 +91,8 @@ pub fn device_name() -> anyhow::Result<String> {
     with(|v| Ok(v.device_name()?))
 }
 
-fn open(vault: Vault) {
+/// Puts an opened vault into the session (also used by linking, which opens the vault it received).
+pub(crate) fn open(vault: Vault) {
     let deadline = SystemTime::now() + auto_lock();
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     *session() = Some(Session { vault, generation, deadline });
@@ -118,6 +126,16 @@ fn auto_lock() -> Duration {
         return Duration::from_secs(secs);
     }
     AUTO_LOCK
+}
+
+/// The running session's number. A background service (api/wifi.rs) remembers it and ends when it is no longer live.
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+/// True while session `generation` is the unlocked one. Also locks, if its time is up.
+pub(crate) fn is_live(generation: u64) -> bool {
+    seconds_left() > 0 && GENERATION.load(Ordering::SeqCst) == generation
 }
 
 /// The open session, wiped first if its time is up, so no call can outlive the deadline.
