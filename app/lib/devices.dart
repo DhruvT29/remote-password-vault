@@ -7,8 +7,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'ui.dart';
 import 'vault_api.dart' as rpv;
 
-const _dialog = Color(0xFF050911);
-const _card = Color(0xFF08101A);
+const dialogBg = Color(0xFF050911);
+const cardBg = Color(0xFF08101A);
 const _codeSeconds = 120; // how long a linking code works (TECH-PLAN 8)
 
 // shortcut: scanning needs the in-app camera (FEATURES 27), a native Android plugin added at the Android build step.
@@ -139,7 +139,6 @@ class DevicesPageState extends State<DevicesPage> {
                 Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: heading), buttons])
               else ...[heading, const SizedBox(height: 14), buttons],
               const SizedBox(height: 22),
-              // shortcut: no "last synced" time per device yet (FEATURES 29); it arrives with sync (F8).
               for (final d in _devices) _row(d),
               const SizedBox(height: 8),
               Text('EVERY LINKED DEVICE HOLDS THE FULL VAULT, EVEN OFFLINE', style: label),
@@ -158,7 +157,7 @@ class DevicesPageState extends State<DevicesPage> {
         constraints: const BoxConstraints(minHeight: 52),
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(12), border: Border.all(color: line)),
+        decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: line)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -175,7 +174,7 @@ class DevicesPageState extends State<DevicesPage> {
                     autofillHints: null,
                     onSubmitted: (_) => _saveRename(),
                     style: const TextStyle(fontSize: 14),
-                    decoration: _decoration('Device name'),
+                    decoration: panelDecoration('Device name'),
                   ),
                 ),
                 IconButton(onPressed: _busy ? null : _saveRename, icon: const Icon(Icons.check, size: 18), color: accent, tooltip: 'Save'),
@@ -186,7 +185,16 @@ class DevicesPageState extends State<DevicesPage> {
                   tooltip: 'Cancel',
                 ),
               ] else ...[
-                Expanded(child: Text(d.name, style: mono.copyWith(fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(d.name, style: mono.copyWith(fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 3),
+                    Text(
+                      d.lastSynced == null ? 'NEVER SYNCED' : 'SYNCED ${formatDate(d.lastSynced!.toInt()).toUpperCase()}',
+                      style: label,
+                    ),
+                  ]),
+                ),
                 if (d.thisDevice) ...[
                   const SizedBox(width: 10),
                   const Pill('This device', accent),
@@ -211,7 +219,7 @@ class DevicesPageState extends State<DevicesPage> {
   }
 }
 
-InputDecoration _decoration(String hint) => InputDecoration(
+InputDecoration panelDecoration(String hint) => InputDecoration(
       isDense: true,
       hintText: hint,
       hintStyle: const TextStyle(color: faint, fontSize: 13),
@@ -221,9 +229,10 @@ InputDecoration _decoration(String hint) => InputDecoration(
     );
 
 /// The window both linking dialogs share (same look as the entry editor's).
-class _Frame extends StatelessWidget {
-  const _Frame({required this.kicker, required this.title, required this.child, required this.actions, this.status, this.onClose});
+class PanelFrame extends StatelessWidget {
+  const PanelFrame({super.key, required this.kicker, required this.title, required this.child, required this.actions, this.status, this.onClose, this.width = 460});
   final String kicker, title;
+  final double width;
   final Widget child;
   final List<Widget> actions;
   final String? status;
@@ -231,14 +240,14 @@ class _Frame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Dialog(
-        backgroundColor: _dialog,
+        backgroundColor: dialogBg,
         surfaceTintColor: Colors.transparent, // Material 3 would tint it with the accent
         shadowColor: accent.withValues(alpha: 0.6),
         elevation: 24,
         insetPadding: EdgeInsets.all(MediaQuery.sizeOf(context).width >= 640 ? 40 : 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4), side: BorderSide(color: accent.withValues(alpha: 0.3))),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
+          constraints: BoxConstraints(maxWidth: width),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,13 +285,13 @@ class _Frame extends StatelessWidget {
       );
 }
 
-Widget _cancelButton(String text, VoidCallback? onPressed) => TextButton(
+Widget panelCancelButton(String text, VoidCallback? onPressed) => TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(foregroundColor: muted),
       child: Text(text, style: const TextStyle(letterSpacing: 1.4)),
     );
 
-Widget _primaryButton(String text, IconData icon, VoidCallback? onPressed) => FilledButton.icon(
+Widget panelPrimaryButton(String text, IconData icon, VoidCallback? onPressed) => FilledButton.icon(
       onPressed: onPressed,
       icon: Icon(icon, size: 16),
       label: Text(text, style: const TextStyle(letterSpacing: 1.4)),
@@ -506,7 +515,7 @@ class _LinkSendState extends State<_LinkSend> {
     } else {
       body = _message('No device was linked');
     }
-    return _Frame(
+    return PanelFrame(
       kicker: 'LINK A DEVICE',
       title: asking != null
           ? 'Allow this device?'
@@ -517,11 +526,11 @@ class _LinkSendState extends State<_LinkSend> {
       status: _status,
       actions: [
         if (asking != null) ...[
-          _cancelButton('DECLINE', () => _answer(false)),
-          _primaryButton('ALLOW', Icons.check, () => _answer(true)),
+          panelCancelButton('DECLINE', () => _answer(false)),
+          panelPrimaryButton('ALLOW', Icons.check, () => _answer(true)),
         ] else ...[
-          if (!_sending) _cancelButton('CANCEL', () => Navigator.pop(context)),
-          if (!widget.scan && _qr == null && !_busy) _primaryButton('SHOW A NEW CODE', Icons.qr_code_2, _showCode),
+          if (!_sending) panelCancelButton('CANCEL', () => Navigator.pop(context)),
+          if (!widget.scan && _qr == null && !_busy) panelPrimaryButton('SHOW A NEW CODE', Icons.qr_code_2, _showCode),
         ],
       ],
       child: body,
@@ -540,9 +549,9 @@ class _LinkSendState extends State<_LinkSend> {
         // shortcut: until the in-app camera (FEATURES 27), debug builds take the code as pasted text.
         if (kDebugMode) ...[
           const SizedBox(height: 18),
-          TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: _decoration('Paste the code (debug)')),
+          TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: panelDecoration('Paste the code (debug)')),
           const SizedBox(height: 10),
-          _primaryButton('LINK', Icons.link, _scanPasted),
+          panelPrimaryButton('LINK', Icons.link, _scanPasted),
         ],
       ]);
 }
@@ -648,14 +657,14 @@ class _LinkJoinState extends State<_LinkJoin> {
   @override
   Widget build(BuildContext context) {
     final showing = _qr != null;
-    return _Frame(
+    return PanelFrame(
       kicker: 'FIRST SETUP',
       title: 'Link to an existing vault',
       onClose: () => Navigator.pop(context, false),
       status: _status,
       actions: [
-        _cancelButton('CANCEL', () => Navigator.pop(context, false)),
-        if (!_android && !showing) _primaryButton('SHOW LINK CODE', Icons.qr_code_2, _busy ? null : _showCode),
+        panelCancelButton('CANCEL', () => Navigator.pop(context, false)),
+        if (!_android && !showing) panelPrimaryButton('SHOW LINK CODE', Icons.qr_code_2, _busy ? null : _showCode),
       ],
       child: showing
           ? _CodeView(qr: _qr!, time: _countdown.text, note: 'Scan this with a linked phone')
@@ -668,7 +677,7 @@ class _LinkJoinState extends State<_LinkJoin> {
   Widget _form() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('NAME OF THIS DEVICE', style: label.copyWith(color: muted)),
         const SizedBox(height: 8),
-        TextField(controller: _name, autofocus: true, autocorrect: false, autofillHints: null, decoration: _decoration('e.g. Office PC')),
+        TextField(controller: _name, autofocus: true, autocorrect: false, autofillHints: null, decoration: panelDecoration('e.g. Office PC')),
         const SizedBox(height: 16),
         Text("THE VAULT'S MASTER PASSWORD", style: label.copyWith(color: muted)),
         const SizedBox(height: 8),
@@ -679,7 +688,7 @@ class _LinkJoinState extends State<_LinkJoin> {
           enableSuggestions: false,
           autofillHints: null, // no password manager or autofill service may offer to save the master password
           keyboardType: TextInputType.visiblePassword,
-          decoration: _decoration('Master password'),
+          decoration: panelDecoration('Master password'),
           onSubmitted: (_) => _android ? null : _showCode(),
         ),
         if (_android) ...[
@@ -691,9 +700,9 @@ class _LinkJoinState extends State<_LinkJoin> {
           // shortcut: until the in-app camera (FEATURES 27), debug builds take the code as pasted text.
           if (kDebugMode) ...[
             const SizedBox(height: 18),
-            TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: _decoration('Paste the code (debug)')),
+            TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: panelDecoration('Paste the code (debug)')),
             const SizedBox(height: 10),
-            _primaryButton('LINK', Icons.link, _joinPasted),
+            panelPrimaryButton('LINK', Icons.link, _joinPasted),
           ],
         ] else ...[
           const SizedBox(height: 14),

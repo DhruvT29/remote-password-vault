@@ -9,6 +9,7 @@
 import 'api/devices.dart';
 import 'api/images.dart';
 import 'api/passwords.dart';
+import 'api/sync.dart';
 import 'api/vault.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -43,7 +44,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryInput dco_decode_box_autoadd_entry_input(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   CategoryCard dco_decode_category_card(dynamic raw);
+
+  @protected
+  ConflictCard dco_decode_conflict_card(dynamic raw);
+
+  @protected
+  ConflictSide dco_decode_conflict_side(dynamic raw);
 
   @protected
   DeviceCard dco_decode_device_card(dynamic raw);
@@ -76,6 +86,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CategoryCard> dco_decode_list_category_card(dynamic raw);
 
   @protected
+  List<ConflictCard> dco_decode_list_conflict_card(dynamic raw);
+
+  @protected
   List<DeviceCard> dco_decode_list_device_card(dynamic raw);
 
   @protected
@@ -98,6 +111,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  SyncResult dco_decode_sync_result(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -130,7 +149,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryInput sse_decode_box_autoadd_entry_input(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   CategoryCard sse_decode_category_card(SseDeserializer deserializer);
+
+  @protected
+  ConflictCard sse_decode_conflict_card(SseDeserializer deserializer);
+
+  @protected
+  ConflictSide sse_decode_conflict_side(SseDeserializer deserializer);
 
   @protected
   DeviceCard sse_decode_device_card(SseDeserializer deserializer);
@@ -167,6 +195,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ConflictCard> sse_decode_list_conflict_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DeviceCard> sse_decode_list_device_card(SseDeserializer deserializer);
 
   @protected
@@ -191,6 +224,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  SyncResult sse_decode_sync_result(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -238,7 +277,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_category_card(CategoryCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conflict_card(ConflictCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conflict_side(ConflictSide self, SseSerializer serializer);
 
   @protected
   void sse_encode_device_card(DeviceCard self, SseSerializer serializer);
@@ -273,6 +324,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_category_card(
     List<CategoryCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_conflict_card(
+    List<ConflictCard> self,
     SseSerializer serializer,
   );
 
@@ -314,6 +371,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_result(SyncResult self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

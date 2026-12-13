@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 
 import 'preview_vault.dart' as vault show createVault, deviceName;
+import 'preview_sync.dart' as sync show lastSynced;
 import 'preview_vault.dart' show previewOpen;
 import 'src/rust/api/devices.dart' show DeviceCard;
 
@@ -23,7 +24,9 @@ List<DeviceCard> _list() => _devices ??= [
       DeviceCard(id: 'd2', name: 'Pixel phone', thisDevice: false),
     ];
 
-Future<List<DeviceCard>> devices() async => previewOpen(() => [..._list()]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+Future<List<DeviceCard>> devices() async => previewOpen(() => [
+      for (final d in _list()) DeviceCard(id: d.id, name: d.name, thisDevice: d.thisDevice, lastSynced: sync.lastSynced(d.thisDevice)),
+    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
 
 Future<void> renameThisDevice({required String name}) async => previewOpen(() {
       final n = name.trim();

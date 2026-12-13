@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ask`, `lock`, `receive_with`, `send_with`, `waiting`
+// These functions are ignored because they are not marked as `pub`: `ask`, `lock`, `receive_with`, `waiting`
 
 /// Linked devices by name.
 Future<List<DeviceCard>> devices() =>
@@ -71,14 +71,19 @@ class DeviceCard {
   final String name;
   final bool thisDevice;
 
+  /// Unix seconds; None: never (FEATURES 29).
+  final PlatformInt64? lastSynced;
+
   const DeviceCard({
     required this.id,
     required this.name,
     required this.thisDevice,
+    this.lastSynced,
   });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ thisDevice.hashCode;
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ thisDevice.hashCode ^ lastSynced.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -87,5 +92,6 @@ class DeviceCard {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          thisDevice == other.thisDevice;
+          thisDevice == other.thisDevice &&
+          lastSynced == other.lastSynced;
 }

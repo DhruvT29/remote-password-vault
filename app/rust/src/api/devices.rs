@@ -15,6 +15,8 @@ pub struct DeviceCard {
     pub id: String,
     pub name: String,
     pub this_device: bool,
+    /// Unix seconds; None: never (FEATURES 29).
+    pub last_synced: Option<i64>,
 }
 
 /// The code shown on this device, between "show the code" and "wait for the other device".
@@ -28,8 +30,12 @@ fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 
 /// Linked devices by name.
 pub fn devices() -> anyhow::Result<Vec<DeviceCard>> {
-    // shortcut: no "last synced" time yet (FEATURES 29); it arrives with the sync module (F8).
-    with(|v| Ok(v.devices()?.into_iter().map(|d| DeviceCard { id: d.id, name: d.name, this_device: d.this_device }).collect()))
+    with(|v| {
+        v.devices()?
+            .into_iter()
+            .map(|d| Ok(DeviceCard { last_synced: v.last_synced(&d.id)?, id: d.id, name: d.name, this_device: d.this_device }))
+            .collect()
+    })
 }
 
 /// Names are unique among the devices.
@@ -114,7 +120,7 @@ fn receive_with(dir: &str, inv: LinkInvite, device_name: &str, password: &str) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::vault::{create_vault, lock as lock_vault, TEST_SERIAL};
     use std::path::PathBuf;
@@ -128,13 +134,13 @@ mod tests {
     }
 
     /// The code names this machine's address; the test connects over loopback so it needs no network.
-    fn loopback(qr: &str) -> String {
+    pub(crate) fn loopback(qr: &str) -> String {
         let mut p: Vec<String> = qr.split(' ').map(String::from).collect();
         p[2] = format!("127.0.0.1:{}", p[2].rsplit(':').next().unwrap());
         p.join(" ")
     }
 
-    fn answer(yes: bool) -> impl Fn(String) -> DartFnFuture<bool> + Send + Sync + 'static {
+    pub(crate) fn answer(yes: bool) -> impl Fn(String) -> DartFnFuture<bool> + Send + Sync + 'static {
         move |_| Box::pin(async move { yes })
     }
 

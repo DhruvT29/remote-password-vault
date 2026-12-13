@@ -263,6 +263,13 @@ impl Vault {
         }
     }
 
+    /// When a device last synced, in Unix seconds, as far as this device knows: this device's own last sync, or the
+    /// last time it picked up files that device had uploaded. None: never.
+    pub fn last_synced(&self, device_id: &str) -> Result<Option<i64>> {
+        let key = if device_id == self.device_id { "last_sync".to_string() } else { format!("synced:{device_id}") };
+        Ok(self.meta(&key)?.and_then(|s| s.parse().ok()))
+    }
+
     /// Downloads other devices' changes from the GitHub repository, then uploads this device's.
     pub fn sync_github(&self) -> Result<SyncReport> {
         let s = self.settings()?.filter(|s| !s.github_repo.is_empty()).ok_or_else(|| Error::Invalid("set up the GitHub repository first".into()))?;
@@ -291,6 +298,7 @@ impl Vault {
             report.received += changed;
             report.conflicts += conflicts;
             self.set_meta(&format!("seen:{dev}"), &n.to_string())?;
+            self.set_meta(&format!("synced:{dev}"), &now_secs().to_string())?; // per device, never synced (FEATURES 29)
         }
 
         // Upload: this device's changes since the last upload, as the next numbered file.
@@ -361,6 +369,23 @@ pub(crate) mod tests {
 
         // Nothing new: nothing sent, nothing received.
         assert_eq!(a.sync_folder(&store.0).unwrap(), SyncReport::default());
+    }
+
+    #[test]
+    fn last_synced_per_device() {
+        let (_ta, _tb, a, b) = pair();
+        let store = temp();
+        let phone = b.device_id.clone();
+        assert_eq!((a.last_synced(&a.device_id).unwrap(), a.last_synced(&phone).unwrap()), (None, None));
+        a.add_entry(entry("Mail", "one")).unwrap();
+        a.sync_folder(&store.0).unwrap(); // the phone hasn't uploaded anything yet
+        assert!(a.last_synced(&a.device_id).unwrap().is_some());
+        assert_eq!(a.last_synced(&phone).unwrap(), None);
+        b.add_entry(entry("Bank", "two")).unwrap();
+        b.sync_folder(&store.0).unwrap();
+        a.sync_folder(&store.0).unwrap();
+        assert!(a.last_synced(&phone).unwrap().is_some() && b.last_synced(&b.device_id).unwrap().is_some());
+        assert!(b.last_synced(&a.device_id).unwrap().is_some(), "the phone read the PC's file");
     }
 
     #[test]

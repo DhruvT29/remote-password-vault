@@ -16,6 +16,13 @@ struct Session {
     deadline: SystemTime,
 }
 
+/// Whichever way a session ends (Lock, auto-lock, a new unlock), changes not yet uploaded go to GitHub (TECH-PLAN 7).
+impl Drop for Session {
+    fn drop(&mut self) {
+        super::sync::upload_on_lock(&self.vault);
+    }
+}
+
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// The deadline in Unix milliseconds (0: locked), readable without SESSION, so the countdown and
 /// Lock never wait behind a long call such as a sync that holds the vault.
