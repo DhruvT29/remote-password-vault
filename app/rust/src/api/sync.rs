@@ -29,7 +29,7 @@ pub struct ConflictCard {
 }
 
 /// One sync at a time, so a sync at unlock and the upload of the lock before it never write the same file number.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Tests sync through a folder instead of GitHub: the folder, and a pause before syncing (to prove the vault isn't held).
 #[cfg(test)]

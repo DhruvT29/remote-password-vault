@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'devices.dart' show PanelFrame, cardBg, panelCancelButton, panelDecoration, panelPrimaryButton;
 import 'ui.dart';
@@ -21,6 +25,42 @@ Future<rpv.SyncResult> _sync() async {
     _running.value = false;
   }
 }
+
+// Wi-Fi sync (F8b): runs in Rust from unlock to lock. Module-level for the same reason as the sync result above.
+// shortcut: the card shows only the latest Wi-Fi sync, not a history; upgrade if the owner wants a log.
+StreamSubscription<rpv.SyncResult>? _wifiSub;
+final _wifiOn = ValueNotifier<bool>(false);
+final _wifiNote = ValueNotifier<String?>(null); // why it isn't running, if it isn't
+final _wifiLast = ValueNotifier<({int at, rpv.SyncResult result})?>(null);
+const _wifiLock = MethodChannel('rpv/wifi'); // Android's multicast lock, which mDNS needs while listening
+bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+Future<void> _startWifi(BuildContext context) async {
+  _stopWifi();
+  try {
+    if (_android) await _wifiLock.invokeMethod('acquire');
+    _wifiSub = rpv.wifiStart().listen((r) {
+      _wifiLast.value = (at: DateTime.now().millisecondsSinceEpoch ~/ 1000, result: r);
+      if (r.received == 0 && r.conflicts == 0) return;
+      notifyVaultChanged();
+      if (context.mounted && r.conflicts > 0) _conflictToast(context, r.conflicts);
+    }, onError: (Object e) => _stopWifi(note: errorText(e)));
+    _wifiOn.value = true;
+  } catch (e) {
+    _stopWifi(note: errorText(e)); // quiet: the Sync page says why
+  }
+}
+
+void _stopWifi({String? note}) {
+  _wifiSub?.cancel();
+  _wifiSub = null;
+  rpv.wifiStop();
+  if (_android) _wifiLock.invokeMethod('release').catchError((_) {});
+  _wifiOn.value = false;
+  _wifiNote.value = note;
+}
+
+void _conflictToast(BuildContext context, int n) => toast(context, '${_plural(n, 'conflict')} to pick: see Sync', icon: Icons.call_split);
 
 String _plural(int n, String one) => n == 1 ? '$n $one' : '$n ${one}s';
 
@@ -140,6 +180,8 @@ class SyncPageState extends State<SyncPage> {
               _card(_repoCard()),
               const SizedBox(height: 12),
               _card(_syncCard()),
+              const SizedBox(height: 12),
+              _card(_wifiCard()),
               if (_conflicts.isNotEmpty) ...[const SizedBox(height: 12), _card(_conflictsCard())],
               const SizedBox(height: 16),
               Text('SYNC FILES ARE ENCRYPTED: GITHUB SEES ONLY THEIR NAMES AND SIZES', style: label),
@@ -231,6 +273,33 @@ class SyncPageState extends State<SyncPage> {
             if (_error != null) Text(_error!.toUpperCase(), style: mono.copyWith(fontSize: 11, letterSpacing: 1.2, color: danger)),
             const SizedBox(height: 6),
             Text(_lastSync == null ? 'NEVER SYNCED' : 'LAST SYNCED ${formatDate(_lastSync!).toUpperCase()}', style: label),
+          ]);
+        },
+      );
+
+  Widget _wifiCard() => ListenableBuilder(
+        listenable: Listenable.merge([_wifiOn, _wifiNote, _wifiLast]),
+        builder: (context, _) {
+          final last = _wifiLast.value, note = _wifiNote.value;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('WI-FI', style: label),
+            const SizedBox(height: 12),
+            Row(children: [
+              Icon(Icons.wifi, size: 20, color: _wifiOn.value ? accent : faint),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(_wifiOn.value ? 'On while unlocked' : 'Off${note == null ? '' : ': $note'}', style: const TextStyle(fontSize: 14)),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            const Text(
+              'Linked devices on the same Wi-Fi sync with each other directly while both are unlocked.',
+              style: TextStyle(color: muted, fontSize: 12, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            if (last != null) Text(_resultLine(last.result), style: mono.copyWith(fontSize: 12, letterSpacing: 1.2, color: accent)),
+            const SizedBox(height: 6),
+            Text(last == null ? 'NO WI-FI SYNC YET' : 'LAST WI-FI SYNC ${formatDate(last.at).toUpperCase()}', style: label),
           ]);
         },
       );
@@ -399,20 +468,25 @@ class _SideState extends State<_Side> {
   }
 }
 
-/// Called by Home once after each unlock: syncs with GitHub in the background if a repository is set (FEATURES 11).
-/// Never blocks Home; problems are a quiet toast, never a dialog. Wi-Fi sync starts here too, later.
+/// Called by Home once after each unlock: starts Wi-Fi sync, and syncs with GitHub in the background if a
+/// repository is set (FEATURES 11). Never blocks Home; problems are a quiet toast or note, never a dialog.
 Future<void> syncAfterUnlock(BuildContext context) async {
+  unawaited(_startWifi(context));
   try {
     if (await rpv.githubRepoName() == null) return;
     final r = await _sync();
-    if (context.mounted && r.conflicts > 0) toast(context, '${_plural(r.conflicts, 'conflict')} to pick: see Sync', icon: Icons.call_split);
+    if (context.mounted && r.conflicts > 0) _conflictToast(context, r.conflicts);
   } catch (e) {
     if (context.mounted) toast(context, 'Sync: ${errorText(e)}', color: danger, icon: Icons.sync_problem);
   }
 }
 
 /// Called by Home when the vault locks. Uploading on lock happens in Rust (api/sync.rs), because auto-lock locks
-/// there without Dart; this only forgets what the last sync reported. Wi-Fi sync will stop here.
+/// there without Dart; this only forgets what the last sync reported and ends Wi-Fi sync (Rust also ends it with the session).
 // shortcut: no upload when the app closes (Windows close, Android pause), only on lock and Sync now; upgrade with a
 // bridge call that does what `upload_on_lock` does, called from Home's AppLifecycleListener.
-void syncOnLock() => _lastResult = null;
+void syncOnLock() {
+  _lastResult = null;
+  _wifiLast.value = null;
+  _stopWifi();
+}

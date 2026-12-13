@@ -21,7 +21,7 @@ pub use import::import_vault_py;
 pub use link::{link_invite_receiver, link_join, link_receive, LinkInvite};
 pub use sync::{Conflict, SyncReport};
 pub use vault::{Category, DeviceInfo, Entry, Snapshot, Vault, MIN_PASSWORD_CHARS};
-pub use wifi::{wifi_listener, WifiAdvert};
+pub use wifi::{wifi_accept, wifi_listener, WifiAdvert, WifiPeer};
 
 #[cfg(test)]
 mod testutil {

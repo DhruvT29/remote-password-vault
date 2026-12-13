@@ -8,6 +8,7 @@ import 'api/images.dart';
 import 'api/passwords.dart';
 import 'api/sync.dart';
 import 'api/vault.dart';
+import 'api/wifi.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -31,6 +32,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Object dco_decode_DartOpaque(dynamic raw);
+
+  @protected
+  RustStreamSink<SyncResult> dco_decode_StreamSink_sync_result_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -136,6 +140,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Object sse_decode_DartOpaque(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<SyncResult> sse_decode_StreamSink_sync_result_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -261,6 +270,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_DartOpaque(Object self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_sync_result_Sse(
+    RustStreamSink<SyncResult> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);

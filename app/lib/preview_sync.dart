@@ -81,3 +81,19 @@ Future<void> resolveSyncConflict({required String id, required bool keepTheirs})
       if (keepTheirs) previewSetEntryFields(id, username: t.username, notes: t.notes, password: t.password, modified: t.modified);
       _theirs = null;
     });
+
+// Wi-Fi sync (F8b): pretend. One sample sync arrives a few seconds after starting, so the Sync page's card can be
+// seen; it changes nothing (received 0), so the page doesn't reload.
+int _wifiRun = 0;
+
+Stream<SyncResult> wifiStart() async* {
+  previewOpen(() {});
+  final me = ++_wifiRun;
+  await Future<void>.delayed(const Duration(seconds: 4));
+  if (me != _wifiRun) return;
+  previewOpen(() {}); // locked meanwhile
+  _lastSync = _phoneSynced = _now();
+  yield SyncResult(sent: 1, received: 0, conflicts: 0);
+}
+
+void wifiStop() => _wifiRun++;

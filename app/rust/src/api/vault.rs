@@ -128,6 +128,16 @@ fn auto_lock() -> Duration {
     AUTO_LOCK
 }
 
+/// The running session's number. A background service (api/wifi.rs) remembers it and ends when it is no longer live.
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
+/// True while session `generation` is the unlocked one. Also locks, if its time is up.
+pub(crate) fn is_live(generation: u64) -> bool {
+    seconds_left() > 0 && GENERATION.load(Ordering::SeqCst) == generation
+}
+
 /// The open session, wiped first if its time is up, so no call can outlive the deadline.
 fn session() -> MutexGuard<'static, Option<Session>> {
     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
