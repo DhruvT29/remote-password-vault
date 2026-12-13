@@ -28,6 +28,7 @@ class _Entry {
   bool favourite;
   int created, modified;
   bool trashed = false;
+  int trashedAt = 0;
   final history = <(Version, String)>[];
 }
 
@@ -59,7 +60,14 @@ final _entries = <String, _Entry>{
   'e5': _Entry('Netflix', 'movies@example.com', 'https://netflix.com', 'c4', false, 'password1'),
   'e6': _Entry('City Bank', 'me@example.com', '', 'c2', true, 'Qz9!mW2#rT6@yB4u', 'Card PIN is not stored here'),
   'e7': _Entry('Old forum', 'oldname', '', null, false, 'letmein'),
+  'e8': _Entry('Spotify', 'music@example.com', 'https://spotify.com', 'c4', false, 'Sp0t!fy-2024-pw')
+    ..trashed = true
+    ..trashedAt = _now() - 86400 * 2,
+  'e9': _Entry('Old router', 'admin', 'http://192.168.0.1', null, false, 'admin1234')
+    ..trashed = true
+    ..trashedAt = _now() - 86400 * 9,
 };
+var _nextId = 10;
 
 // Rough stand-in for zxcvbn: length and variety.
 int passwordStrength({required String password}) {
@@ -204,7 +212,7 @@ Future<String> versionPassword({required String id, required int index}) async =
 Future<String> addEntry({required EntryInput input}) async => previewOpen(() {
       if ((input.password ?? '').isEmpty) throw AnyhowException("the password can't be empty");
       _checkName(input.name);
-      final id = 'e${_entries.length + 1}';
+      final id = 'e${_nextId++}';
       _entries[id] = _Entry(input.name.trim(), input.username.trim(), input.url.trim(), input.category, false,
           input.password!, input.notes)
         ..created = _now()
@@ -232,7 +240,23 @@ Future<void> updateEntry({required String id, required EntryInput input}) async 
         ..modified = _now();
     });
 
-Future<void> trashEntry({required String id}) async => previewOpen(() => _entries[id]!.trashed = true);
+Future<void> trashEntry({required String id}) async => previewOpen(() {
+      _entries[id]!
+        ..trashed = true
+        ..trashedAt = _now();
+    });
+
+// The trash stand-in (preview_trash.dart) works on the same pretend entries.
+List<({String id, String name, String detail, int at})> previewTrashedEntries() => [
+      for (final MapEntry(key: id, value: e) in _entries.entries)
+        if (e.trashed) (id: id, name: e.name, detail: e.username.isEmpty ? e.url : e.username, at: e.trashedAt),
+    ];
+
+bool previewHasTrashedEntry(String id) => _entries[id]?.trashed ?? false;
+
+void previewRestoreEntry(String id) => _entries[id]!.trashed = false;
+
+void previewPurgeEntry(String id) => _entries.remove(id);
 
 String generatePassword({required int length, required bool symbols}) {
   const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';

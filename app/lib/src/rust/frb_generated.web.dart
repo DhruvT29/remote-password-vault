@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/passwords.dart';
+import 'api/trash.dart';
 import 'api/vault.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -61,10 +62,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<TrashItem> dco_decode_list_trash_item(dynamic raw);
+
+  @protected
   List<Version> dco_decode_list_version(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  TrashItem dco_decode_trash_item(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -120,10 +127,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<TrashItem> sse_decode_list_trash_item(SseDeserializer deserializer);
+
+  @protected
   List<Version> sse_decode_list_version(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  TrashItem sse_decode_trash_item(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -195,10 +208,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_trash_item(
+    List<TrashItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_version(List<Version> self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_trash_item(TrashItem self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
