@@ -2,7 +2,7 @@
 //! prove who they are with the device keys exchanged at linking (Noise XX); anything else is refused.
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -26,6 +26,21 @@ pub fn wifi_listener() -> Result<TcpListener> {
     Ok(TcpListener::bind("0.0.0.0:0")?)
 }
 
+/// Waits up to `wait` for one device to connect. Kept apart from `Vault::wifi_serve` so a caller can wait without
+/// holding anything, and take its locks only once somebody is there.
+pub fn wifi_accept(listener: &TcpListener, wait: Duration) -> Result<TcpStream> {
+    net::accept(listener, wait)
+}
+
+/// A linked device that has connected and proved its key, ready for `Vault::wifi_exchange`. Meeting (connecting and
+/// the handshake) is kept apart from the exchange so a caller can hold a lock only for the exchange: a stranger
+/// that stalls the handshake then blocks nothing but its own attempt.
+pub struct WifiPeer {
+    ch: Channel,
+    id: String,
+    initiated: bool,
+}
+
 /// Keeps this device discoverable until dropped.
 pub struct WifiAdvert {
     daemon: ServiceDaemon,
@@ -42,29 +57,49 @@ impl Drop for WifiAdvert {
 impl Vault {
     /// Waits up to `wait` for one linked device to connect, then syncs with it.
     pub fn wifi_serve_one(&self, listener: &TcpListener, wait: Duration) -> Result<SyncReport> {
-        let stream = net::accept(listener, wait)?;
-        let ch = net::handshake(stream, net::handshake_state(SYNC, false, None, Some(&self.device_private_key()?))?)?;
-        self.check_peer(&ch)?;
-        self.exchange(ch, false)
+        self.wifi_serve(wifi_accept(listener, wait)?)
+    }
+
+    /// Syncs with a device that has connected to this device's listener.
+    pub fn wifi_serve(&self, stream: TcpStream) -> Result<SyncReport> {
+        self.wifi_exchange(self.wifi_meet(stream)?)
     }
 
     /// Connects to a linked device at `addr` and syncs with it.
     pub fn wifi_sync(&self, addr: SocketAddr) -> Result<SyncReport> {
-        let ch = net::handshake(net::connect(addr)?, net::handshake_state(SYNC, true, None, Some(&self.device_private_key()?))?)?;
-        self.check_peer(&ch)?;
-        self.exchange(ch, true)
+        self.wifi_exchange(self.wifi_reach(addr)?)
     }
 
-    /// The other side must hold the key of one of this vault's other devices.
-    fn check_peer(&self, ch: &Channel) -> Result<()> {
+    /// Handshake with a device that connected to this device's listener; it must be a linked device.
+    pub fn wifi_meet(&self, stream: TcpStream) -> Result<WifiPeer> {
+        let ch = net::handshake(stream, net::handshake_state(SYNC, false, None, Some(&self.device_private_key()?))?)?;
+        Ok(WifiPeer { id: self.check_peer(&ch)?, ch, initiated: false })
+    }
+
+    /// Connects to `addr` and does the handshake; it must be a linked device.
+    pub fn wifi_reach(&self, addr: SocketAddr) -> Result<WifiPeer> {
+        let ch = net::handshake(net::connect(addr)?, net::handshake_state(SYNC, true, None, Some(&self.device_private_key()?))?)?;
+        Ok(WifiPeer { id: self.check_peer(&ch)?, ch, initiated: true })
+    }
+
+    /// Swaps changes with a device met by `wifi_meet` or `wifi_reach`.
+    pub fn wifi_exchange(&self, p: WifiPeer) -> Result<SyncReport> {
+        self.exchange(p.ch, p.initiated, &p.id)
+    }
+
+    /// The other side must hold the key of one of this vault's other devices; returns that device's id.
+    fn check_peer(&self, ch: &Channel) -> Result<String> {
         let theirs = ch.remote_static().map(|k| hex(&k)).unwrap_or_default();
-        let known = self.device_keys()?.into_iter().any(|(id, key)| id != self.device_id && !key.is_empty() && key == theirs);
-        if known { Ok(()) } else { Err(Error::Invalid("that device isn't linked to this vault".into())) }
+        self.device_keys()?
+            .into_iter()
+            .find(|(id, key)| *id != self.device_id && !key.is_empty() && *key == theirs)
+            .map(|(id, _)| id)
+            .ok_or_else(|| Error::Invalid("that device isn't linked to this vault".into()))
     }
 
     /// Both sides say what they have, then each sends what the other lacks. The connecting side always goes
     /// first, so two large transfers never wait on each other.
-    fn exchange(&self, mut ch: Channel, initiator: bool) -> Result<SyncReport> {
+    fn exchange(&self, mut ch: Channel, initiator: bool, peer: &str) -> Result<SyncReport> {
         let mine = serde_json::to_vec(&self.summary()?)?;
         let theirs: HashMap<String, String> = if initiator {
             ch.send(&mine)?;
@@ -84,7 +119,9 @@ impl Vault {
             i
         };
         let (received, conflicts) = self.apply(&incoming)?;
-        self.set_meta("last_sync", &crate::vault::now_secs().to_string())?;
+        let now = crate::vault::now_secs().to_string();
+        self.set_meta("last_sync", &now)?;
+        self.set_meta(&format!("synced:{peer}"), &now)?; // the Devices page shows Wi-Fi syncs too
         Ok(SyncReport { sent: out.rows.len(), received, conflicts })
     }
 
@@ -157,6 +194,8 @@ mod tests {
         let report = b.wifi_sync(addr).unwrap();
         let (a, served) = server.join().unwrap();
         assert!(report.received >= 2 && served.sent >= 2);
+        let (a_id, b_id) = (a.device_id.clone(), b.device_id.clone());
+        assert!(a.last_synced(&b_id).unwrap().is_some() && b.last_synced(&a_id).unwrap().is_some(), "both record the other");
         assert_eq!(b.entry(&id).unwrap().name, "Wi-Fi");
         assert_eq!(&b.file_bytes(&img).unwrap()[..], b"%PDF-1.4 sample");
 

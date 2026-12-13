@@ -15,6 +15,8 @@ use crate::{net, Error, Result};
 
 pub const MIN_PASSWORD_CHARS: usize = 12;
 const KEEP_VERSIONS: usize = 5;
+/// How many recently used passwords the Passwords tab shows at the top.
+const RECENT: usize = 5;
 /// How many earlier revisions each record remembers, so sync can tell "older" from "edited at the same time".
 const LINEAGE: usize = 10;
 pub(crate) const KEY_FILE: &str = "vault.key";
@@ -141,7 +143,7 @@ impl Vault {
         check_new_vault(dir)?;
         check_master_password(password)?;
         let device_name = device_name.trim();
-        check_name(device_name, "the device")?;
+        check_device_name(device_name, "the device")?;
 
         let vault_id = hex(&crypto::random::<16>());
         let salt = crypto::random::<16>();
@@ -191,6 +193,12 @@ impl Vault {
         };
         let records_key = crypto::subkey(&vk, vault_id.as_bytes(), "rpv records v1");
         Ok(Vault { db, dir: dir.to_path_buf(), vault_id, device_id, vk, records_key })
+    }
+
+    /// A second handle on this open vault (same keys and device, its own database connection), for long work such as
+    /// linking or sync that must not hold the app's session lock. Drop it as soon as the work ends: it holds the keys.
+    pub fn reopen(&self) -> Result<Vault> {
+        Self::open_db(&self.dir, self.vault_id.clone(), self.vk.clone(), Some(self.device_id.clone()))
     }
 
     /// Changes the master password: the same vault key is re-wrapped, nothing else is re-encrypted.
@@ -255,7 +263,7 @@ impl Vault {
     /// Renames this device; names are unique among your devices.
     pub fn rename_device(&self, name: &str) -> Result<()> {
         let name = name.trim();
-        check_name(name, "the device")?;
+        check_device_name(name, "the device")?;
         if self.devices()?.iter().any(|d| !d.this_device && d.name.eq_ignore_ascii_case(name)) {
             return Err(Error::Invalid(format!("another device is already called '{name}'")));
         }
@@ -289,6 +297,37 @@ impl Vault {
         let mut v = self.all::<Entry>(ENTRY)?;
         v.sort_by_key(|(_, e)| e.name.to_lowercase());
         Ok(v)
+    }
+
+    /// Notes that an entry was just used (its password copied). Kept on this device only, never synced,
+    /// so using a password doesn't create a change for other devices.
+    pub fn mark_used(&self, id: &str) -> Result<()> {
+        let mut ids: Vec<String> = self.recent()?.into_iter().filter(|r| r != id).collect();
+        ids.insert(0, id.into());
+        ids.truncate(RECENT);
+        self.set_meta("recent", &ids.join(","))
+    }
+
+    /// Recently used entry ids, newest first. May name entries trashed or deleted since; match them against the list.
+    pub fn recent(&self) -> Result<Vec<String>> {
+        Ok(self.meta("recent")?.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+    }
+
+    /// Keeps an unsaved form (FEATURES 25), encrypted, on this device only, until `take_draft`. Replaces any earlier one.
+    pub fn save_draft(&self, data: &[u8]) -> Result<()> {
+        let sealed = crypto::seal(&self.subkey("rpv local v1"), data, self.draft_aad().as_bytes());
+        self.set_meta("draft", &hex(&sealed))
+    }
+
+    /// The saved draft, if any; it's removed as it's read.
+    pub fn take_draft(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let Some(sealed) = self.meta("draft")? else { return Ok(None) };
+        self.db.execute("DELETE FROM meta WHERE k='draft'", [])?;
+        Ok(Some(crypto::open(&self.subkey("rpv local v1"), &unhex(&sealed)?, self.draft_aad().as_bytes())?))
+    }
+
+    fn draft_aad(&self) -> String {
+        format!("rpv/draft/v1|{}|{}", self.vault_id, self.device_id)
     }
 
     /// Saves edits. If anything other than the favourite flag changed, the previous content
@@ -407,14 +446,14 @@ impl Vault {
         let existing = self.cat_list(kind)?;
         check_category_name(name, None, &existing)?;
         let id = hex(&crypto::random::<16>());
-        let c = Category { name: name.trim().into(), colour: colour.into(), position: existing.len() as i64 };
+        let c = Category { name: name.trim().into(), colour: colour.into(), position: existing.last().map_or(0, |(_, c)| c.position + 1) };
         self.put(&id, kind, Some(&c))?;
         Ok(id)
     }
 
     fn cat_list(&self, kind: i64) -> Result<Vec<(String, Category)>> {
         let mut v = self.all::<Category>(kind)?;
-        v.sort_by_key(|(_, c)| c.position);
+        v.sort_by(|a, b| (a.1.position, &a.0).cmp(&(b.1.position, &b.0))); // ties (two devices adding at once) sort the same everywhere
         Ok(v)
     }
 
@@ -600,6 +639,17 @@ pub(crate) fn check_name(name: &str, what: &str) -> Result<()> {
     if name.trim().is_empty() { Err(Error::Invalid(format!("{what} needs a name"))) } else { Ok(()) }
 }
 
+/// Device names are shown on other devices, so they are kept short (entry and category names are not limited).
+pub(crate) const MAX_DEVICE_NAME: usize = 64;
+
+pub(crate) fn check_device_name(name: &str, what: &str) -> Result<()> {
+    check_name(name, what)?;
+    if name.trim().chars().count() > MAX_DEVICE_NAME {
+        return Err(Error::Invalid(format!("{what}'s name is too long, {MAX_DEVICE_NAME} characters at most")));
+    }
+    Ok(())
+}
+
 pub(crate) fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -645,6 +695,31 @@ mod tests {
     }
 
     #[test]
+    fn a_reopened_handle_sees_the_same_vault() {
+        let t = temp();
+        let a = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        let b = a.reopen().unwrap();
+        let id = a.add_entry(sample("Mail")).unwrap();
+        assert_eq!(b.entry(&id).unwrap().name, "Mail");
+        b.rename_device("Office PC").unwrap();
+        assert_eq!(a.device_name().unwrap(), "Office PC");
+        let (da, db) = (a.devices().unwrap(), b.devices().unwrap());
+        assert_eq!((da.len(), da[0].id.as_str(), da[0].this_device), (1, db[0].id.as_str(), db[0].this_device));
+        assert!(db[0].this_device);
+    }
+
+    #[test]
+    fn device_names_are_short_but_entry_names_are_not() {
+        let t = temp();
+        let long = "n".repeat(65);
+        assert!(matches!(Vault::create_with(&t.0, PW, &long, FAST), Err(Error::Invalid(_))));
+        let v = Vault::create_with(&t.0, PW, &"d".repeat(64), FAST).unwrap();
+        assert!(matches!(v.rename_device(&long), Err(Error::Invalid(_))));
+        v.rename_device(&"e".repeat(64)).unwrap();
+        assert!(v.add_entry(sample(&long)).is_ok(), "other names keep working");
+    }
+
+    #[test]
     fn setup_validation() {
         let t = temp();
         assert!(matches!(Vault::create_with(&t.0, "elevenchars", "PC", FAST), Err(Error::Invalid(_))));
@@ -672,6 +747,36 @@ mod tests {
         let e = v.entry(&id).unwrap();
         assert!(e.favourite);
         assert_eq!(e.history[0].password, "password-6");
+    }
+
+    #[test]
+    fn recently_used_is_newest_first_without_repeats_and_capped() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        assert!(v.recent().unwrap().is_empty());
+        let ids: Vec<String> = (0..7).map(|i| v.add_entry(sample(&format!("Site {i}"))).unwrap()).collect();
+        let seq = v.meta("seq").unwrap();
+        for id in &ids {
+            v.mark_used(id).unwrap();
+        }
+        v.mark_used(&ids[3]).unwrap();
+        assert_eq!(v.recent().unwrap(), [3, 6, 5, 4, 2].map(|i| ids[i].clone()));
+        assert_eq!(v.meta("seq").unwrap(), seq, "using a password must not create a synced change");
+    }
+
+    #[test]
+    fn draft_is_encrypted_kept_locally_and_read_once() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        assert!(v.take_draft().unwrap().is_none());
+        let seq = v.meta("seq").unwrap();
+        v.save_draft(br#"{"name":"half-typed secret"}"#).unwrap();
+        assert!(!v.meta("draft").unwrap().unwrap().contains(&hex(b"half-typed")), "stored encrypted");
+        assert_eq!(v.meta("seq").unwrap(), seq, "a draft is not a synced change");
+        drop(v);
+        let v = Vault::unlock(&t.0, PW).unwrap();
+        assert_eq!(&v.take_draft().unwrap().unwrap()[..], br#"{"name":"half-typed secret"}"#);
+        assert!(v.take_draft().unwrap().is_none());
     }
 
     #[test]
@@ -746,6 +851,29 @@ mod tests {
         let base: Option<String> = v.db.query_row("SELECT base_rev FROM records WHERE id=?1", [&work], |r| r.get(0)).unwrap();
         assert!(base.is_some());
         assert_eq!(lineage(&["c"], Some("b,a,c")), "c,b,a");
+    }
+
+    #[test]
+    fn new_categories_go_last_and_ties_sort_by_id() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        let names = |v: &Vault| v.categories().unwrap().into_iter().map(|(_, c)| c.name).collect::<Vec<_>>();
+        let a = v.add_category("A", "").unwrap();
+        v.add_category("B", "").unwrap();
+        let c = v.add_category("C", "").unwrap();
+        v.delete_category(&a).unwrap();
+        v.add_category("D", "").unwrap();
+        assert_eq!(names(&v), ["B", "C", "D"]);
+
+        let mut cat = v.categories().unwrap()[1].1.clone();
+        cat.name = "Cee".into();
+        v.update_category(&c, cat).unwrap();
+        assert_eq!(names(&v), ["B", "Cee", "D"]);
+
+        for (id, name) in [("zz", "Z"), ("aa", "Y")] {
+            v.put(id, CATEGORY, Some(&Category { name: name.into(), colour: String::new(), position: 9 })).unwrap();
+        }
+        assert_eq!(names(&v)[3..], ["Y", "Z"]);
     }
 
     #[test]

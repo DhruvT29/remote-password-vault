@@ -53,7 +53,13 @@ pub(crate) struct GitHub {
 
 impl GitHub {
     pub fn new(repo: &str, token: &str) -> Self {
-        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).http_status_as_error(false).build().new_agent();
+        // Short limits bound how long the upload-on-lock thread keeps its copy of the keys on a bad network.
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(60)))
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
         GitHub { repo: repo.into(), token: Zeroizing::new(token.into()), agent }
     }
 

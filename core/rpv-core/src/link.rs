@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{self, hex, unhex};
 use crate::net::{self, Channel, LINK, MAX_MESSAGE};
-use crate::vault::{check_name, check_new_vault, read_key_file, unwrap_vault_key, write_atomic, Device, DEVICE, KEY_FILE};
+use crate::vault::{check_device_name, check_new_vault, MAX_DEVICE_NAME, read_key_file, unwrap_vault_key, write_atomic, Device, DEVICE, KEY_FILE};
 use crate::wire::Bundle;
 use crate::{Error, Result, Vault};
 
@@ -72,6 +72,8 @@ impl Vault {
         let name = hello.name.trim().to_string();
         let refusal = if name.is_empty() {
             Some("the new device needs a name")
+        } else if name.chars().count() > MAX_DEVICE_NAME {
+            Some("that device's name is too long")
         } else if self.devices()?.iter().any(|d| d.name.eq_ignore_ascii_case(&name)) {
             Some("another device already has that name")
         } else if !confirm(&name) {
@@ -102,7 +104,7 @@ impl Vault {
 /// On a new device: scan a linked device's QR code. Creates the vault in `dir`.
 pub fn link_join(dir: &Path, qr: &str, device_name: &str, password: &str) -> Result<Vault> {
     check_new_vault(dir)?;
-    check_name(device_name, "this device")?;
+    check_device_name(device_name, "this device")?;
     let (sends, addr, psk) = parse_qr(qr)?;
     if !sends {
         return Err(Error::Invalid("this code comes from a new device: scan it with a linked device".into()));
@@ -118,7 +120,7 @@ pub fn link_invite_receiver() -> Result<LinkInvite> {
 
 pub fn link_receive(dir: &Path, inv: LinkInvite, device_name: &str, password: &str) -> Result<Vault> {
     check_new_vault(dir)?;
-    check_name(device_name, "this device")?;
+    check_device_name(device_name, "this device")?;
     let stream = net::accept(&inv.listener, INVITE_TIME)?;
     let ch = net::handshake(stream, net::handshake_state(LINK, false, Some(&inv.psk), None)?)?;
     receive_vault(dir, ch, device_name, password)

@@ -14,3 +14,6 @@ target/
 *.md
 !README.md
 docs/
+
+# Team worktrees (local only)
+.worktrees/

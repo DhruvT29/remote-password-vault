@@ -26,14 +26,27 @@ pub struct RestoreItem {
 }
 
 impl Vault {
-    /// Writes the whole vault (records, deleted markers and files) to `path`. Returns how many records.
-    /// shortcut: built in memory, fine for a personal vault up to a few hundred MB of images.
+    /// Writes the whole vault (records, deleted markers and files) to `path`, and records the backup as made.
+    /// Returns how many records. Callers that still have to deliver the file somewhere use `write_backup`
+    /// and then `mark_backed_up`.
     pub fn backup_to(&self, path: &Path) -> Result<usize> {
+        let n = self.write_backup(path)?;
+        self.mark_backed_up()?;
+        Ok(n)
+    }
+
+    /// Like `backup_to`, but doesn't count as a backup yet (a cancelled save must not silence the reminder).
+    /// shortcut: built in memory, fine for a personal vault up to a few hundred MB of images.
+    pub fn write_backup(&self, path: &Path) -> Result<usize> {
         let b = self.export_all()?;
         let blob = crypto::seal(&self.subkey("rpv backup v1"), &b.encode(), &self.backup_aad());
         write_atomic(path, &[MAGIC, self.vault_id.as_bytes(), &blob].concat())?;
-        self.set_meta("last_backup", &now_secs().to_string())?;
         Ok(b.rows.len())
+    }
+
+    /// Records that a backup was made just now.
+    pub fn mark_backed_up(&self) -> Result<()> {
+        self.set_meta("last_backup", &now_secs().to_string())
     }
 
     /// Lists what restoring `path` would add. Nothing already in the vault is ever replaced.
@@ -204,6 +217,11 @@ mod tests {
         assert!(!v.backup_reminder_due().unwrap(), "a vault made today needs no reminder yet");
         v.set_meta("created", &days_ago(6).to_string()).unwrap();
         assert!(v.backup_reminder_due().unwrap(), "never backed up, made 6 days ago, changed since");
+        v.write_backup(&t.0.join("w.rpvbak")).unwrap();
+        assert_eq!(v.last_backup().unwrap(), None);
+        assert!(v.backup_reminder_due().unwrap(), "a file that was never delivered isn't a backup");
+        v.mark_backed_up().unwrap();
+        assert!(!v.backup_reminder_due().unwrap());
         v.backup_to(&t.0.join("b.rpvbak")).unwrap();
         assert!(!v.backup_reminder_due().unwrap());
 

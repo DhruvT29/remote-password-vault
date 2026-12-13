@@ -44,9 +44,13 @@ pub(crate) struct Channel {
     noise: TransportState,
 }
 
+/// A peer that goes quiet during the handshake is dropped after this; transfers afterwards get `TRANSFER_TIMEOUT`.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub(crate) fn handshake(stream: TcpStream, mut hs: HandshakeState) -> Result<Channel> {
-    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let mut buf = vec![0u8; FRAME];
     while !hs.is_handshake_finished() {
         if hs.is_my_turn() {
@@ -56,6 +60,8 @@ pub(crate) fn handshake(stream: TcpStream, mut hs: HandshakeState) -> Result<Cha
             hs.read_message(&recv_frame(&stream)?, &mut buf)?;
         }
     }
+    stream.set_read_timeout(Some(TRANSFER_TIMEOUT))?;
+    stream.set_write_timeout(Some(TRANSFER_TIMEOUT))?;
     Ok(Channel { stream, noise: hs.into_transport_mode()? })
 }
 
