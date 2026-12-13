@@ -76,10 +76,10 @@ class _PasswordField extends StatelessWidget {
       );
 }
 
-/// The window around both dialogs, in the style of the entry editor: label and title, body, status line, buttons.
-class _Frame extends StatelessWidget {
-  const _Frame({required this.tag, required this.title, required this.children, required this.status, required this.busy, required this.action, required this.onAction});
-  final String tag, title, action;
+/// The window around these dialogs (and Backup and Restore), in the style of the entry editor: label and title, body, status line, buttons.
+class DialogFrame extends StatelessWidget {
+  const DialogFrame({super.key, required this.tag, required this.title, required this.children, required this.status, required this.busy, required this.action, required this.onAction, this.cancel = 'CANCEL'});
+  final String tag, title, action, cancel;
   final List<Widget> children;
   final ({String text, bool error})? status;
   final bool busy;
@@ -141,7 +141,7 @@ class _Frame extends StatelessWidget {
                 TextButton(
                   onPressed: busy ? null : () => Navigator.of(context).pop(),
                   style: TextButton.styleFrom(foregroundColor: muted),
-                  child: const Text('CANCEL', style: TextStyle(letterSpacing: 1.4)),
+                  child: Text(cancel, style: const TextStyle(letterSpacing: 1.4)),
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
@@ -216,7 +216,7 @@ class _ChangePasswordState extends State<_ChangePassword> {
   @override
   Widget build(BuildContext context) {
     void eye() => setState(() => _show = !_show);
-    return _Frame(
+    return DialogFrame(
       tag: 'SECURITY',
       title: 'Change master password',
       status: _status,
@@ -303,7 +303,7 @@ class _ImportState extends State<_Import> {
   }
 
   @override
-  Widget build(BuildContext context) => _Frame(
+  Widget build(BuildContext context) => DialogFrame(
         tag: 'FROM VAULT.PY',
         title: 'Import passwords',
         status: _status,

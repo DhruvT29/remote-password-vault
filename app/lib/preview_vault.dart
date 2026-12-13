@@ -258,6 +258,12 @@ void previewRestoreEntry(String id) => _entries[id]!.trashed = false;
 
 void previewPurgeEntry(String id) => _entries.remove(id);
 
+// The backup stand-in (preview_backup.dart) restores into the same pretend entries.
+bool previewHasEntry(String name) => _entries.values.any((e) => e.name == name);
+
+void previewAddEntry(String name, String username, String password) =>
+    _entries['e${_nextId++}'] = _Entry(name, username, '', null, false, password);
+
 // The settings stand-in (preview_settings.dart) works on the same pretend vault.
 void previewChangePassword(String current, String next) {
   if (next.runes.length < minPasswordChars()) {
