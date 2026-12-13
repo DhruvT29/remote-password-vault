@@ -143,7 +143,7 @@ impl Vault {
         check_new_vault(dir)?;
         check_master_password(password)?;
         let device_name = device_name.trim();
-        check_name(device_name, "the device")?;
+        check_device_name(device_name, "the device")?;
 
         let vault_id = hex(&crypto::random::<16>());
         let salt = crypto::random::<16>();
@@ -193,6 +193,12 @@ impl Vault {
         };
         let records_key = crypto::subkey(&vk, vault_id.as_bytes(), "rpv records v1");
         Ok(Vault { db, dir: dir.to_path_buf(), vault_id, device_id, vk, records_key })
+    }
+
+    /// A second handle on this open vault (same keys and device, its own database connection), for long work such as
+    /// linking or sync that must not hold the app's session lock. Drop it as soon as the work ends: it holds the keys.
+    pub fn reopen(&self) -> Result<Vault> {
+        Self::open_db(&self.dir, self.vault_id.clone(), self.vk.clone(), Some(self.device_id.clone()))
     }
 
     /// Changes the master password: the same vault key is re-wrapped, nothing else is re-encrypted.
@@ -257,7 +263,7 @@ impl Vault {
     /// Renames this device; names are unique among your devices.
     pub fn rename_device(&self, name: &str) -> Result<()> {
         let name = name.trim();
-        check_name(name, "the device")?;
+        check_device_name(name, "the device")?;
         if self.devices()?.iter().any(|d| !d.this_device && d.name.eq_ignore_ascii_case(name)) {
             return Err(Error::Invalid(format!("another device is already called '{name}'")));
         }
@@ -633,6 +639,17 @@ pub(crate) fn check_name(name: &str, what: &str) -> Result<()> {
     if name.trim().is_empty() { Err(Error::Invalid(format!("{what} needs a name"))) } else { Ok(()) }
 }
 
+/// Device names are shown on other devices, so they are kept short (entry and category names are not limited).
+pub(crate) const MAX_DEVICE_NAME: usize = 64;
+
+pub(crate) fn check_device_name(name: &str, what: &str) -> Result<()> {
+    check_name(name, what)?;
+    if name.trim().chars().count() > MAX_DEVICE_NAME {
+        return Err(Error::Invalid(format!("{what}'s name is too long, {MAX_DEVICE_NAME} characters at most")));
+    }
+    Ok(())
+}
+
 pub(crate) fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -675,6 +692,31 @@ mod tests {
         assert_eq!(v.device_name().unwrap(), "My PC");
         assert_eq!(v.device_private_key().unwrap().len(), 32);
         assert!(matches!(Vault::create_with(&t.0, PW, "again", FAST), Err(Error::Exists)));
+    }
+
+    #[test]
+    fn a_reopened_handle_sees_the_same_vault() {
+        let t = temp();
+        let a = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        let b = a.reopen().unwrap();
+        let id = a.add_entry(sample("Mail")).unwrap();
+        assert_eq!(b.entry(&id).unwrap().name, "Mail");
+        b.rename_device("Office PC").unwrap();
+        assert_eq!(a.device_name().unwrap(), "Office PC");
+        let (da, db) = (a.devices().unwrap(), b.devices().unwrap());
+        assert_eq!((da.len(), da[0].id.as_str(), da[0].this_device), (1, db[0].id.as_str(), db[0].this_device));
+        assert!(db[0].this_device);
+    }
+
+    #[test]
+    fn device_names_are_short_but_entry_names_are_not() {
+        let t = temp();
+        let long = "n".repeat(65);
+        assert!(matches!(Vault::create_with(&t.0, PW, &long, FAST), Err(Error::Invalid(_))));
+        let v = Vault::create_with(&t.0, PW, &"d".repeat(64), FAST).unwrap();
+        assert!(matches!(v.rename_device(&long), Err(Error::Invalid(_))));
+        v.rename_device(&"e".repeat(64)).unwrap();
+        assert!(v.add_entry(sample(&long)).is_ok(), "other names keep working");
     }
 
     #[test]

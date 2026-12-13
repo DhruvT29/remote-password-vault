@@ -84,7 +84,8 @@ pub fn device_name() -> anyhow::Result<String> {
     with(|v| Ok(v.device_name()?))
 }
 
-fn open(vault: Vault) {
+/// Puts an opened vault into the session (also used by linking, which opens the vault it received).
+pub(crate) fn open(vault: Vault) {
     let deadline = SystemTime::now() + auto_lock();
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     *session() = Some(Session { vault, generation, deadline });

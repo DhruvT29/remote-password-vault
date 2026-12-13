@@ -11,6 +11,7 @@ flutter_rust_bridge = "=2.13.0"
 rpv-core = { path = "../../core/rpv-core" }
 anyhow = "1"
 zeroize = "1"
+futures = { version = "0.3", default-features = false, features = ["executor"] } # blocks a worker thread on a Dart callback
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

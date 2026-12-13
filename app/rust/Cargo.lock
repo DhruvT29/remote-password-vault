@@ -1982,6 +1982,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
+ "futures",
  "rpv-core",
  "windows-sys 0.61.2",
  "zeroize",

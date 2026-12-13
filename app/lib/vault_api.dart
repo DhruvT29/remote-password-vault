@@ -2,3 +2,4 @@
 export 'src/rust/api/passwords.dart' if (dart.library.js_interop) 'preview_vault.dart';
 export 'src/rust/api/vault.dart' if (dart.library.js_interop) 'preview_vault.dart';
 export 'src/rust/api/images.dart' if (dart.library.js_interop) 'preview_images.dart';
+export 'src/rust/api/devices.dart' if (dart.library.js_interop) 'preview_devices.dart';
