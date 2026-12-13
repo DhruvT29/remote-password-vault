@@ -50,8 +50,8 @@ class TrashPageState extends State<TrashPage> {
     } catch (err) {
       if (mounted) toast(context, errorText(err), color: danger, icon: Icons.error_outline);
     }
+    await _load(); // before clearing _busy, so a just-restored card isn't clickable meanwhile
     if (mounted) setState(() => _busy = false);
-    await _load();
   }
 
   Future<void> _restore(rpv.TrashItem item) =>

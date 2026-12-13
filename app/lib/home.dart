@@ -29,8 +29,8 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final _device = rpv.deviceName();
-  final _passwords = GlobalKey<PasswordsPageState>();
-  final _images = GlobalKey<ImagesPageState>();
+  var _passwords = GlobalKey<PasswordsPageState>();
+  var _images = GlobalKey<ImagesPageState>();
   View _view = View.passwords;
   int _left = rpv.secondsLeft();
   late final Timer _tick;
@@ -72,7 +72,11 @@ class _HomeState extends State<Home> {
     super.dispose();
   }
 
-  void _rebuild() => setState(() {});
+  void _rebuild() => setState(() {
+    // New keys too: a GlobalKey would carry the old page's state over instead of reloading it.
+    _passwords = GlobalKey();
+    _images = GlobalKey();
+  });
 
   void _show(View view) {
     setState(() => _view = view);

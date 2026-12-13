@@ -1980,9 +1980,12 @@ dependencies = [
 name = "rust_lib_remote_password_vault"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "anyhow",
  "flutter_rust_bridge",
+ "pbkdf2",
  "rpv-core",
+ "sha2 0.10.9",
  "windows-sys 0.61.2",
  "zeroize",
 ]

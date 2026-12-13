@@ -258,6 +258,31 @@ void previewRestoreEntry(String id) => _entries[id]!.trashed = false;
 
 void previewPurgeEntry(String id) => _entries.remove(id);
 
+// The settings stand-in (preview_settings.dart) works on the same pretend vault.
+void previewChangePassword(String current, String next) {
+  if (next.runes.length < minPasswordChars()) {
+    throw AnyhowException('the master password needs at least ${minPasswordChars()} characters');
+  }
+  if (current != _password) throw AnyhowException('wrong password');
+  _password = next;
+}
+
+/// Adds the sample "old vault.py" entries that aren't there yet, uncategorised; returns (imported, skipped).
+(int, int) previewImportSample() {
+  final old = {
+    'Old webmail': ('me@oldmail.example', 'mail-pw-2019'),
+    'Old shop': ('me', 'shop-pw-2020'),
+    'Old VPN': ('vpn-user', 'vpn-pw-2021'),
+  };
+  var imported = 0;
+  for (final MapEntry(key: name, value: (user, pw)) in old.entries) {
+    if (_entries.values.any((e) => (e.name, e.username, e.password) == (name, user, pw))) continue;
+    _entries['e${_nextId++}'] = _Entry(name, user, '', null, false, pw);
+    imported++;
+  }
+  return (imported, old.length - imported);
+}
+
 String generatePassword({required int length, required bool symbols}) {
   const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   final chars = symbols ? '$letters!@#\$%^&*()-_=+[]{};:,.<>/?~' : letters;

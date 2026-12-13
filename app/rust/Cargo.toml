@@ -21,3 +21,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 # Argon2 is painfully slow unoptimised; debug app builds stay quick to unlock.
 [profile.dev.package."*"]
 opt-level = 3
+
+# A test builds a vault.py-format file.
+[dev-dependencies]
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
