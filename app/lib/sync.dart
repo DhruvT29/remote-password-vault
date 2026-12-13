@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'github_guide.dart';
 import 'devices.dart' show PanelFrame, cardBg, panelCancelButton, panelDecoration, panelPrimaryButton;
 import 'ui.dart';
 import 'vault_api.dart' as rpv;
@@ -201,8 +202,16 @@ class SyncPageState extends State<SyncPage> {
   Widget _repoCard() {
     final setUp = _repo != null && !_changing;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('GITHUB REPOSITORY', style: label),
-      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: Text('GITHUB REPOSITORY', style: label)),
+        TextButton.icon(
+          onPressed: () => showGithubGuide(context),
+          style: TextButton.styleFrom(foregroundColor: accent),
+          icon: const Icon(Icons.menu_book_outlined, size: 16),
+          label: const Text('SETUP GUIDE', style: TextStyle(letterSpacing: 1.4)),
+        ),
+      ]),
+      const SizedBox(height: 8),
       if (setUp)
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Icon(Icons.cloud_done_outlined, size: 20, color: accent),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'scanner.dart';
 import 'ui.dart';
 import 'vault_api.dart' as rpv;
 
@@ -11,8 +12,7 @@ const dialogBg = Color(0xFF050911);
 const cardBg = Color(0xFF08101A);
 const _codeSeconds = 120; // how long a linking code works (TECH-PLAN 8)
 
-// shortcut: scanning needs the in-app camera (FEATURES 27), a native Android plugin added at the Android build step.
-// Until then Windows shows its code, and Android shows a disabled SCAN button (plus a paste field in debug builds).
+// Windows shows its code; Android scans codes with the vault's own camera screen (scanner.dart).
 bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 /// Devices (F7): the linked devices, renaming this one, and linking a new device by QR code (FEATURES 10, 12, 29).
@@ -396,7 +396,6 @@ class _LinkSendState extends State<_LinkSend> {
   late final _countdown = _Countdown(() {
     if (mounted) setState(() {});
   });
-  final _paste = TextEditingController();
   String? _qr, _asking, _status;
   bool _busy = false, _sending = false, _expired = false, _closed = false;
   Completer<bool>? _decision;
@@ -414,7 +413,6 @@ class _LinkSendState extends State<_LinkSend> {
     _countdown.stop();
     rpv.linkCancel();
     if (_decision?.isCompleted == false) _decision!.complete(false);
-    _paste.dispose();
     super.dispose();
   }
 
@@ -445,12 +443,14 @@ class _LinkSendState extends State<_LinkSend> {
     }
   }
 
-  void _scanPasted() {
+  Future<void> _scan() async {
+    final qr = await scanLinkCode(context);
+    if (qr == null || !mounted) return;
     setState(() {
       _status = null;
       _busy = true;
     });
-    _finish(rpv.linkScanAndSend(qr: _paste.text.trim(), confirm: _confirm));
+    _finish(rpv.linkScanAndSend(qr: qr, confirm: _confirm));
   }
 
   Future<bool> _confirm(String name) {
@@ -538,21 +538,9 @@ class _LinkSendState extends State<_LinkSend> {
   }
 
   Widget _scanView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // shortcut: until the in-app camera (FEATURES 27) this button stays disabled.
-        OutlinedButton.icon(
-          onPressed: null,
-          icon: const Icon(Icons.qr_code_scanner, size: 18),
-          label: const Text('SCAN', style: TextStyle(letterSpacing: 1.4)),
-        ),
+        panelPrimaryButton('SCAN', Icons.qr_code_scanner, _scan),
         const SizedBox(height: 10),
-        Text('THE IN-APP CAMERA COMES WITH THE ANDROID BUILD', textAlign: TextAlign.center, style: label),
-        // shortcut: until the in-app camera (FEATURES 27), debug builds take the code as pasted text.
-        if (kDebugMode) ...[
-          const SizedBox(height: 18),
-          TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: panelDecoration('Paste the code (debug)')),
-          const SizedBox(height: 10),
-          panelPrimaryButton('LINK', Icons.link, _scanPasted),
-        ],
+        Text('ON THE NEW DEVICE: FIRST SETUP, LINK TO AN EXISTING VAULT', textAlign: TextAlign.center, style: label),
       ]);
 }
 
@@ -580,7 +568,7 @@ class _LinkJoinState extends State<_LinkJoin> {
   late final _countdown = _Countdown(() {
     if (mounted) setState(() {});
   });
-  final _name = TextEditingController(), _password = TextEditingController(), _paste = TextEditingController();
+  final _name = TextEditingController(), _password = TextEditingController();
   String? _qr, _status;
   bool _busy = false, _expired = false, _closed = false;
 
@@ -591,7 +579,6 @@ class _LinkJoinState extends State<_LinkJoin> {
     rpv.linkCancel();
     _name.dispose();
     _password.dispose();
-    _paste.dispose();
     super.dispose();
   }
 
@@ -627,13 +614,15 @@ class _LinkJoinState extends State<_LinkJoin> {
     }
   }
 
-  void _joinPasted() {
+  Future<void> _join() async {
     if (!_fieldsOk()) return;
+    final qr = await scanLinkCode(context);
+    if (qr == null || !mounted) return;
     setState(() {
       _status = null;
       _busy = true;
     });
-    _finish(rpv.linkNewJoin(dir: widget.dir, qr: _paste.text.trim(), deviceName: _name.text, password: _password.text));
+    _finish(rpv.linkNewJoin(dir: widget.dir, qr: qr, deviceName: _name.text, password: _password.text));
   }
 
   Future<void> _finish(Future<void> link) async {
@@ -689,21 +678,13 @@ class _LinkJoinState extends State<_LinkJoin> {
           autofillHints: null, // no password manager or autofill service may offer to save the master password
           keyboardType: TextInputType.visiblePassword,
           decoration: panelDecoration('Master password'),
-          onSubmitted: (_) => _android ? null : _showCode(),
+          onSubmitted: (_) => _android ? _join() : _showCode(),
         ),
         if (_android) ...[
           const SizedBox(height: 20),
-          // shortcut: until the in-app camera (FEATURES 27) this button stays disabled.
-          const OutlinedButton(onPressed: null, child: Text('SCAN THE CODE ON A LINKED DEVICE', style: TextStyle(letterSpacing: 1.4))),
+          panelPrimaryButton('SCAN THE CODE', Icons.qr_code_scanner, _busy ? null : _join),
           const SizedBox(height: 10),
-          Text('THE IN-APP CAMERA COMES WITH THE ANDROID BUILD', textAlign: TextAlign.center, style: label),
-          // shortcut: until the in-app camera (FEATURES 27), debug builds take the code as pasted text.
-          if (kDebugMode) ...[
-            const SizedBox(height: 18),
-            TextField(controller: _paste, autocorrect: false, autofillHints: null, decoration: panelDecoration('Paste the code (debug)')),
-            const SizedBox(height: 10),
-            panelPrimaryButton('LINK', Icons.link, _joinPasted),
-          ],
+          Text('ON THE LINKED DEVICE: DEVICES, LINK A DEVICE', textAlign: TextAlign.center, style: label),
         ] else ...[
           const SizedBox(height: 14),
           Text('THEN SCAN THE CODE THIS DEVICE SHOWS WITH A LINKED PHONE', style: label),
