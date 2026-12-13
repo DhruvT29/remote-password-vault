@@ -31,14 +31,20 @@ class _Entry {
   final history = <(Version, String)>[];
 }
 
+class _Category {
+  _Category(this.id, this.name, this.colour);
+  final String id;
+  String name, colour;
+}
+
 // Pretend data, so each page has something to show.
 final _categories = [
-  ('c1', 'Developer', '#3b82f6'),
-  ('c2', 'Finance', '#00ff66'),
-  ('c3', 'Automation', '#facc15'),
-  ('c4', 'Personal', '#22d3ee'),
-  ('c5', 'Social', '#ec4899'),
-  ('c6', 'Work', '#a855f7'),
+  _Category('c1', 'Developer', '#3d8bff'),
+  _Category('c2', 'Finance', '#00ff66'),
+  _Category('c3', 'Automation', '#ffe500'),
+  _Category('c4', 'Personal', '#00e5ff'),
+  _Category('c5', 'Social', '#ff2bd6'),
+  _Category('c6', 'Work', '#a855f7'),
 ];
 final _entries = <String, _Entry>{
   'e1': _Entry('GitHub', 'dev@example.com', 'https://github.com', 'c1', true, 'x7#Lq9!vR2@mZ4w', 'Primary code repository')
@@ -113,14 +119,50 @@ Future<List<EntryCard>> entries({required String query}) async => previewOpen(()
     });
 
 Future<List<CategoryCard>> categories() async => previewOpen(() => [
-      for (final (id, name, colour) in _categories)
+      for (final c in _categories)
         CategoryCard(
-          id: id,
-          name: name,
-          colour: colour,
-          count: _entries.values.where((e) => !e.trashed && e.category == id).length,
+          id: c.id,
+          name: c.name,
+          colour: c.colour,
+          count: _entries.values.where((e) => !e.trashed && e.category == c.id).length,
         ),
     ]);
+
+String _checkCategory(String name, String colour, {String? skip}) {
+  if (name.trim().isEmpty) throw AnyhowException('a category needs a name');
+  if (_categories.any((c) => c.id != skip && c.name.toLowerCase() == name.trim().toLowerCase())) {
+    throw AnyhowException("a category called '${name.trim()}' already exists");
+  }
+  if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(colour.trim())) throw AnyhowException('a colour looks like #00ff66');
+  return colour.trim().toLowerCase();
+}
+
+Future<String> addCategory({required String name, required String colour}) async => previewOpen(() {
+      final c = _Category('c${DateTime.now().microsecondsSinceEpoch}', name.trim(), _checkCategory(name, colour));
+      _categories.add(c);
+      return c.id;
+    });
+
+Future<void> updateCategory({required String id, required String name, required String colour}) async =>
+    previewOpen(() {
+      final c = _categories.firstWhere((c) => c.id == id, orElse: () => throw AnyhowException('that category is gone'));
+      c.colour = _checkCategory(name, colour, skip: id);
+      c.name = name.trim();
+    });
+
+Future<void> deleteCategory({required String id}) async => previewOpen(() {
+      if (!_categories.any((c) => c.id == id)) throw AnyhowException('that category is gone');
+      _categories.removeWhere((c) => c.id == id);
+    });
+
+Future<void> reorderCategories({required List<String> ids}) async => previewOpen(() {
+      final byId = {for (final c in _categories) c.id: c};
+      final order = {...ids.where(byId.containsKey)};
+      final sorted = [...order.map((id) => byId[id]!), ..._categories.where((c) => !order.contains(c.id))];
+      _categories
+        ..clear()
+        ..addAll(sorted);
+    });
 
 Future<List<String>> recent() async => previewOpen(() => List.of(_recent));
 

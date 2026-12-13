@@ -440,14 +440,14 @@ impl Vault {
         let existing = self.cat_list(kind)?;
         check_category_name(name, None, &existing)?;
         let id = hex(&crypto::random::<16>());
-        let c = Category { name: name.trim().into(), colour: colour.into(), position: existing.len() as i64 };
+        let c = Category { name: name.trim().into(), colour: colour.into(), position: existing.last().map_or(0, |(_, c)| c.position + 1) };
         self.put(&id, kind, Some(&c))?;
         Ok(id)
     }
 
     fn cat_list(&self, kind: i64) -> Result<Vec<(String, Category)>> {
         let mut v = self.all::<Category>(kind)?;
-        v.sort_by_key(|(_, c)| c.position);
+        v.sort_by(|a, b| (a.1.position, &a.0).cmp(&(b.1.position, &b.0))); // ties (two devices adding at once) sort the same everywhere
         Ok(v)
     }
 
@@ -809,6 +809,29 @@ mod tests {
         let base: Option<String> = v.db.query_row("SELECT base_rev FROM records WHERE id=?1", [&work], |r| r.get(0)).unwrap();
         assert!(base.is_some());
         assert_eq!(lineage(&["c"], Some("b,a,c")), "c,b,a");
+    }
+
+    #[test]
+    fn new_categories_go_last_and_ties_sort_by_id() {
+        let t = temp();
+        let v = Vault::create_with(&t.0, PW, "PC", FAST).unwrap();
+        let names = |v: &Vault| v.categories().unwrap().into_iter().map(|(_, c)| c.name).collect::<Vec<_>>();
+        let a = v.add_category("A", "").unwrap();
+        v.add_category("B", "").unwrap();
+        let c = v.add_category("C", "").unwrap();
+        v.delete_category(&a).unwrap();
+        v.add_category("D", "").unwrap();
+        assert_eq!(names(&v), ["B", "C", "D"]);
+
+        let mut cat = v.categories().unwrap()[1].1.clone();
+        cat.name = "Cee".into();
+        v.update_category(&c, cat).unwrap();
+        assert_eq!(names(&v), ["B", "Cee", "D"]);
+
+        for (id, name) in [("zz", "Z"), ("aa", "Y")] {
+            v.put(id, CATEGORY, Some(&Category { name: name.into(), colour: String::new(), position: 9 })).unwrap();
+        }
+        assert_eq!(names(&v)[3..], ["Y", "Z"]);
     }
 
     #[test]

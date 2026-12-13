@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show BrowserContextMenu;
 
+import 'categories.dart';
 import 'clipboard.dart';
 import 'entry_editor.dart';
 import 'ui.dart';
@@ -28,11 +31,20 @@ class PasswordsPageState extends State<PasswordsPage> {
   String? _justCopied;
   int _searchRun = 0;
   bool _loaded = false;
+  // Reorder mode: the categories as dragged so far, saved by DONE.
+  bool _reordering = false;
+  List<rpv.CategoryCard> _order = [];
 
   @override
   void initState() {
     super.initState();
     _load().then((_) => _restoreDraft());
+  }
+
+  @override
+  void dispose() {
+    if (kIsWeb) BrowserContextMenu.enableContextMenu();
+    super.dispose();
   }
 
   /// FEATURES 25: an editor left open at the last auto-lock comes back with what was typed.
@@ -75,6 +87,10 @@ class PasswordsPageState extends State<PasswordsPage> {
       setState(() {
         _entries = entries;
         _categories = categories;
+        // A deleted category can't stay selected.
+        if (!{_everything, _favourites, _uncategorised}.contains(_filter) && !categories.any((c) => c.id == _filter)) {
+          _filter = _everything;
+        }
         _recent = recent;
         _loaded = true;
       });
@@ -228,42 +244,167 @@ class PasswordsPageState extends State<PasswordsPage> {
   Widget _categoryList() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('CATEGORIES', style: label)),
-          for (final (id, name, colour, count, icon) in _filters)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: _FilterRow(
-                name: name,
-                count: count,
-                colour: colour,
-                icon: icon,
-                selected: _filter == id,
-                onTap: () => setState(() => _filter = id),
+          _categoryHeader(),
+          if (_reordering) _reorderList() else for (final f in _filters) Padding(padding: const EdgeInsets.only(bottom: 4), child: _filterRow(f)),
+          const SizedBox(height: 12),
+          if (!_reordering)
+            OutlinedButton.icon(
+              onPressed: _manage,
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('NEW CATEGORY', style: TextStyle(fontSize: 13, letterSpacing: 1.4)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: accent,
+                side: BorderSide(color: accent.withValues(alpha: 0.4)),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
               ),
             ),
+          _hint('RIGHT-CLICK A CATEGORY TO RECOLOUR'),
         ],
       );
 
-  Widget _categoryChips() => SizedBox(
-        height: 36,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: [
-            for (final (id, name, colour, count, icon) in _filters)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: _FilterRow(
-                  name: name,
-                  count: count,
-                  colour: colour,
-                  icon: icon,
-                  selected: _filter == id,
-                  onTap: () => setState(() => _filter = id),
-                  compact: true,
-                ),
+  /// CATEGORIES with REORDER (DONE while reordering) and the pencil, in both layouts.
+  Widget _categoryHeader() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(children: [
+          Text('CATEGORIES', style: label),
+          const Spacer(),
+          if (_reordering)
+            FilledButton.icon(
+              onPressed: _saveOrder,
+              icon: const Icon(Icons.check, size: 14),
+              label: const Text('DONE', style: TextStyle(fontSize: 12, letterSpacing: 1.2)),
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: background,
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
               ),
+            )
+          else ...[
+            TextButton.icon(
+              onPressed: _categories.length < 2
+                  ? null
+                  : () => setState(() {
+                        _order = [..._categories];
+                        _reordering = true;
+                      }),
+              icon: const Icon(Icons.swap_vert, size: 14),
+              label: const Text('REORDER', style: TextStyle(fontSize: 12, letterSpacing: 1.2)),
+              style: TextButton.styleFrom(foregroundColor: muted, visualDensity: VisualDensity.compact),
+            ),
+            IconButton(
+              onPressed: _manage,
+              tooltip: 'Manage categories',
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              color: muted,
+              visualDensity: VisualDensity.compact,
+            ),
           ],
+        ]),
+      );
+
+  /// The vertical drag list of reorder mode, instead of the tabs.
+  Widget _reorderList() => ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: _order.length,
+        onReorderItem: (from, to) => setState(() => _order.insert(to, _order.removeAt(from))),
+        proxyDecorator: (child, _, _) => Material(color: Colors.transparent, child: child),
+        itemBuilder: (_, i) => ReorderableDragStartListener(
+          key: ValueKey(_order[i].id),
+          index: i,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Padding(padding: const EdgeInsets.only(bottom: 4), child: _DragRow(_order[i])),
+          ),
         ),
+      );
+
+  Widget _hint(String normal) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          _reordering ? 'DRAG TABS INTO YOUR ORDER, THEN TAP DONE' : normal,
+          style: label.copyWith(fontSize: 8, letterSpacing: 1.4, color: _reordering ? accent : faint),
+        ),
+      );
+
+  Future<void> _manage() async {
+    await showManageCategories(context);
+    if (mounted) _load();
+  }
+
+  Future<void> _saveOrder() async {
+    try {
+      await rpv.reorderCategories(ids: [for (final c in _order) c.id]);
+    } catch (err) {
+      if (mounted) toast(context, errorText(err), color: danger, icon: Icons.error_outline);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _reordering = false);
+    toast(context, 'Category order saved');
+    _load();
+  }
+
+  Future<void> _recolour(rpv.CategoryCard c, Offset at) async {
+    final hex = await showColourPopover(context, at, name: c.name, colour: c.colour);
+    if (hex == null || !mounted) return;
+    try {
+      await rpv.updateCategory(id: c.id, name: c.name, colour: hex);
+    } catch (err) {
+      if (mounted) toast(context, errorText(err), color: danger, icon: Icons.error_outline);
+    }
+    _load();
+  }
+
+  /// One list row or chip; a category's also opens the recolour popover on right-click or long-press.
+  Widget _filterRow((String, String, Color, int, IconData) f, {bool compact = false}) {
+    final (id, name, colour, count, icon) = f;
+    final row = _FilterRow(
+      name: name,
+      count: count,
+      colour: colour,
+      icon: icon,
+      selected: _filter == id,
+      onTap: () => setState(() => _filter = id),
+      compact: compact,
+    );
+    final category = _categories.where((c) => c.id == id).firstOrNull;
+    if (category == null) return row;
+    final gestures = GestureDetector(
+      onSecondaryTapUp: (d) => _recolour(category, d.globalPosition),
+      onLongPressStart: (d) => _recolour(category, d.globalPosition),
+      child: row,
+    );
+    if (!kIsWeb) return gestures;
+    // Right-click recolours a category, so the browser's own menu is off over these rows only (web preview).
+    return MouseRegion(
+      onEnter: (_) => BrowserContextMenu.disableContextMenu(),
+      onExit: (_) => BrowserContextMenu.enableContextMenu(),
+      child: gestures,
+    );
+  }
+
+  Widget _categoryChips() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _categoryHeader(),
+          if (_reordering)
+            _reorderList()
+          else
+            SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final f in _filters) Padding(padding: const EdgeInsets.only(right: 8), child: _filterRow(f, compact: true)),
+                ],
+              ),
+            ),
+          _hint('HOLD A TAB TO CHANGE ITS COLOUR'),
+        ],
       );
 
   // ---- the list ----
@@ -395,6 +536,54 @@ class _StatCard extends StatelessWidget {
           ],
         ),
       );
+}
+
+/// A category in reorder mode: dashed outline, grip, name, count (Neon Vault's REORDER state).
+class _DragRow extends StatelessWidget {
+  const _DragRow(this.category);
+  final rpv.CategoryCard category;
+
+  @override
+  Widget build(BuildContext context) {
+    final colour = colourOf(category.colour);
+    final text = mono.copyWith(fontSize: 10, letterSpacing: 1.6, color: muted, fontWeight: FontWeight.w500);
+    return CustomPaint(
+      foregroundPainter: _DashedBorder(colour.withValues(alpha: 0.7)),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        color: colour.withValues(alpha: 0.04),
+        child: Row(children: [
+          Icon(Icons.drag_indicator, size: 15, color: colour),
+          const SizedBox(width: 10),
+          Expanded(child: Text(category.name.toUpperCase(), style: text, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 10),
+          Text('${category.count}', style: text.copyWith(color: faint)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _DashedBorder extends CustomPainter {
+  const _DashedBorder(this.colour);
+  final Color colour;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = colour
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final outline = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(4)));
+    for (final m in outline.computeMetrics()) {
+      for (var at = 0.0; at < m.length; at += 6) {
+        canvas.drawPath(m.extractPath(at, at + 3), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) => old.colour != colour;
 }
 
 class _FilterRow extends StatelessWidget {

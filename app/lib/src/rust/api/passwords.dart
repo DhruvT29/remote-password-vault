@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `fill`
+// These functions are ignored because they are not marked as `pub`: `check_colour`, `fill`
 
 /// Entries outside the trash, by name; only those matching `query` (name, username, website, notes) when it isn't empty.
 Future<List<EntryCard>> entries({required String query}) =>
@@ -15,6 +15,33 @@ Future<List<EntryCard>> entries({required String query}) =>
 /// Password categories in their saved order, with how many entries each holds.
 Future<List<CategoryCard>> categories() =>
     RustLib.instance.api.crateApiPasswordsCategories();
+
+/// Adds a category after the last one. `colour` is `#rrggbb`.
+Future<String> addCategory({required String name, required String colour}) =>
+    RustLib.instance.api.crateApiPasswordsAddCategory(
+      name: name,
+      colour: colour,
+    );
+
+/// Renames and/or recolours a category; its place in the list stays.
+Future<void> updateCategory({
+  required String id,
+  required String name,
+  required String colour,
+}) => RustLib.instance.api.crateApiPasswordsUpdateCategory(
+  id: id,
+  name: name,
+  colour: colour,
+);
+
+/// Deletes a category. Its entries stay and read as uncategorised.
+Future<void> deleteCategory({required String id}) =>
+    RustLib.instance.api.crateApiPasswordsDeleteCategory(id: id);
+
+/// Puts the categories in the order of `ids`; any not listed (added meanwhile) go last, in their old order.
+/// Positions become 0, 1, 2... and only the categories whose position changes are written.
+Future<void> reorderCategories({required List<String> ids}) =>
+    RustLib.instance.api.crateApiPasswordsReorderCategories(ids: ids);
 
 /// Recently used entry ids, newest first (this device only).
 Future<List<String>> recent() => RustLib.instance.api.crateApiPasswordsRecent();

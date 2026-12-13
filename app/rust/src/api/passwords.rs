@@ -60,6 +60,59 @@ pub fn categories() -> anyhow::Result<Vec<CategoryCard>> {
     })
 }
 
+/// Adds a category after the last one. `colour` is `#rrggbb`.
+pub fn add_category(name: String, colour: String) -> anyhow::Result<String> {
+    let colour = check_colour(&colour)?;
+    with(|v| Ok(v.add_category(&name, &colour)?))
+}
+
+/// Renames and/or recolours a category; its place in the list stays.
+pub fn update_category(id: String, name: String, colour: String) -> anyhow::Result<()> {
+    let colour = check_colour(&colour)?;
+    with(|v| {
+        let position = v.categories()?.into_iter().find(|(c, _)| *c == id).ok_or_else(|| anyhow::anyhow!("that category is gone"))?.1.position;
+        Ok(v.update_category(&id, rpv_core::Category { name, colour, position })?)
+    })
+}
+
+/// Deletes a category. Its entries stay and read as uncategorised.
+pub fn delete_category(id: String) -> anyhow::Result<()> {
+    with(|v| Ok(v.delete_category(&id)?))
+}
+
+/// Puts the categories in the order of `ids`; any not listed (added meanwhile) go last, in their old order.
+/// Positions become 0, 1, 2... and only the categories whose position changes are written.
+pub fn reorder_categories(ids: Vec<String>) -> anyhow::Result<()> {
+    with(|v| {
+        let mut all = v.categories()?;
+        let old: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
+        let mut order: Vec<String> = Vec::new();
+        for id in ids.into_iter().filter(|id| old.contains(id)) {
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        let rest: Vec<String> = old.into_iter().filter(|id| !order.contains(id)).collect();
+        order.extend(rest);
+        for (position, id) in order.iter().enumerate() {
+            if let Some((_, c)) = all.iter_mut().find(|(i, _)| i == id).filter(|(_, c)| c.position != position as i64) {
+                c.position = position as i64;
+                v.update_category(id, c.clone())?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Colours are stored as `#rrggbb`, lower case.
+fn check_colour(colour: &str) -> anyhow::Result<String> {
+    let c = colour.trim().to_ascii_lowercase();
+    match c.strip_prefix('#') {
+        Some(h) if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(c),
+        _ => anyhow::bail!("a colour looks like #00ff66"),
+    }
+}
+
 /// Recently used entry ids, newest first (this device only).
 pub fn recent() -> anyhow::Result<Vec<String>> {
     with(|v| Ok(v.recent()?))
@@ -234,4 +287,58 @@ pub fn save_draft(data: String) -> anyhow::Result<()> {
 /// The draft saved at the last lock, if any; reading it removes it.
 pub fn take_draft() -> anyhow::Result<Option<String>> {
     with(|v| Ok(v.take_draft()?.map(|d| String::from_utf8_lossy(&d).into_owned())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::vault::{create_vault, lock, TEST_SERIAL};
+
+    fn names() -> Vec<String> {
+        categories().unwrap().into_iter().map(|c| c.name).collect()
+    }
+
+    #[test]
+    fn categories_keep_their_order_through_edits_and_deletes() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rpv-categories-{}", std::process::id()));
+        create_vault(dir.to_string_lossy().into(), "PC".into(), "correct horse battery".into()).unwrap();
+
+        let ids: Vec<String> = ["A", "B", "C", "D"].iter().map(|n| add_category(n.to_string(), "#00ff66".into()).unwrap()).collect();
+        assert_eq!(names(), ["A", "B", "C", "D"]);
+
+        reorder_categories(vec![ids[3].clone(), ids[1].clone(), ids[3].clone(), "unknown".into(), ids[0].clone()]).unwrap();
+        assert_eq!(names(), ["D", "B", "A", "C"], "listed ones first, once each; the rest keep their order after");
+
+        // A rename and a recolour leave the place alone; the colour is stored lower case.
+        update_category(ids[1].clone(), "Bee".into(), "#3D8BFF".into()).unwrap();
+        let bee = categories().unwrap().remove(1);
+        assert_eq!((bee.name.as_str(), bee.colour.as_str()), ("Bee", "#3d8bff"));
+        assert!(update_category(ids[1].clone(), "a".into(), "#3d8bff".into()).is_err(), "names are unique, ignoring case");
+        assert!(update_category(ids[1].clone(), "Bee".into(), "blue".into()).is_err());
+        assert!(add_category("E".into(), "#12345".into()).is_err());
+
+        // After a delete the next new category still goes last.
+        delete_category(ids[3].clone()).unwrap();
+        add_category("E".into(), "#ff8a00".into()).unwrap();
+        assert_eq!(names(), ["Bee", "A", "C", "E"]);
+
+        // Entries in a deleted category read as uncategorised, and the counts follow.
+        let entry = add_entry(EntryInput {
+            name: "X".into(),
+            username: String::new(),
+            url: String::new(),
+            notes: String::new(),
+            category: Some(ids[0].clone()),
+            password: Some("x7#Lq9!vR2@mZ4$w".into()),
+        })
+        .unwrap();
+        assert_eq!(categories().unwrap().iter().find(|c| c.id == ids[0]).unwrap().count, 1);
+        delete_category(ids[0].clone()).unwrap();
+        assert_eq!(names(), ["Bee", "C", "E"]);
+        assert_eq!(entries(String::new()).unwrap().iter().find(|e| e.id == entry).unwrap().category.as_deref(), Some(ids[0].as_str()));
+
+        lock();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
