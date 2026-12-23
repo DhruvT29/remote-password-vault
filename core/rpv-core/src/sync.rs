@@ -288,6 +288,9 @@ impl Vault {
         // Download: every other device's files we haven't read yet, in order.
         let mut files: Vec<(String, u64, String)> = remote.list()?.into_iter().filter_map(|(path, handle)| parse_path(&path).map(|(d, n)| (d, n, handle))).collect();
         files.sort();
+        // A number already on the remote is never reused: an upload that arrived but went unrecorded here (a timeout
+        // after GitHub saved it, or the app closing mid-upload) would otherwise make every later upload fail.
+        let uploaded = files.iter().filter(|(d, ..)| *d == self.device_id).map(|(_, n, _)| *n).max().unwrap_or(0);
         for (dev, n, handle) in files.into_iter().filter(|(d, ..)| *d != self.device_id) {
             let seen: u64 = self.meta(&format!("seen:{dev}"))?.and_then(|s| s.parse().ok()).unwrap_or(0);
             if n <= seen {
@@ -306,7 +309,7 @@ impl Vault {
         let top: i64 = self.db.query_row("SELECT coalesce(max(seq), 0) FROM records", [], |r| r.get(0))?;
         let b = self.export_own_since(since)?;
         if !b.rows.is_empty() {
-            let n: u64 = self.meta("upload_n")?.and_then(|s| s.parse().ok()).unwrap_or(0) + 1;
+            let n: u64 = self.meta("upload_n")?.and_then(|s| s.parse().ok()).unwrap_or(0).max(uploaded) + 1;
             let blob = crypto::seal(&key, &b.encode(), sync_aad(&self.vault_id, &self.device_id, n).as_bytes());
             remote.put(&format!("devices/{}/{n:08}.rpvsync", self.device_id), &blob)?;
             self.set_meta("upload_n", &n.to_string())?;
@@ -452,5 +455,19 @@ pub(crate) mod tests {
         let dir = store.0.join("devices").join(&a.device_id);
         std::fs::rename(dir.join("00000001.rpvsync"), dir.join("00000002.rpvsync")).unwrap();
         assert!(matches!(b.sync_folder(&store.0), Err(Error::Tampered)));
+    }
+
+    #[test]
+    fn an_upload_that_went_unrecorded_is_not_overwritten() {
+        let (_ta, _tb, a, b) = pair();
+        let store = temp();
+        let one = a.add_entry(entry("One", "1")).unwrap();
+        a.sync_folder(&store.0).unwrap();
+        a.set_meta("upload_n", "0").unwrap(); // the file reached the remote, but this device never recorded it
+        let two = a.add_entry(entry("Two", "2")).unwrap();
+        a.sync_folder(&store.0).unwrap();
+        assert!(store.0.join("devices").join(&a.device_id).join("00000002.rpvsync").exists(), "the next number, not 1 again");
+        b.sync_folder(&store.0).unwrap();
+        assert!(b.entry(&one).is_ok() && b.entry(&two).is_ok());
     }
 }

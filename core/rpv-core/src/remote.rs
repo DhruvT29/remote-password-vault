@@ -144,11 +144,14 @@ impl Remote for GitHub {
             "author": { "name": "vault", "email": "vault@example.invalid" },
         });
         for attempt in 0..2 {
-            let (status, _) = self.call("PUT", &format!("/contents/{path}"), Some(body.clone()))?;
+            let (status, reply) = self.call("PUT", &format!("/contents/{path}"), Some(body.clone()))?;
             match status {
                 200 | 201 => return Ok(()),
                 409 if attempt == 0 => std::thread::sleep(Duration::from_secs(2)), // another device committed at the same moment
-                s => return Err(Error::Network(format!("GitHub answered {s} when uploading a sync file"))),
+                s => {
+                    let why = reply["message"].as_str().unwrap_or("no reason given");
+                    return Err(Error::Network(format!("GitHub answered {s} when uploading a sync file: {why}")));
+                }
             }
         }
         Err(Error::Network("GitHub kept refusing the upload; try again".into()))
