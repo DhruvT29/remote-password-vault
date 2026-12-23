@@ -92,7 +92,7 @@ const _guide = [
       'Open the vault on your PC and go to the SYNC tab.',
       'Repository: type owner/name. Access token: paste the token. Click SAVE.',
       'Click SYNC NOW. A line like "SENT 12 · RECEIVED 0" means it works; an error says what to fix (for example the token was refused, or the repository was not found).',
-      'Your phone gets the repository and token by itself once it is linked (DEVICES → LINK A DEVICE). There is no need to type them twice.',
+      'Your phone gets the repository and token from the PC, so you need not type them twice. Phone linked after this setup? It already has them. Linked before? Unlock the vault on both, on the same Wi-Fi, until the phone\'s SYNC tab shows a Wi-Fi sync. Or type them on the phone\'s SYNC tab.',
       'Lost the token or it expired? Make a new one (part 3), then press CHANGE here and enter it.',
     ],
   ),
